@@ -18,14 +18,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <memory>
+#include <vector>
 
 using namespace RDKit;
 
-template <typename OutputType, typename HashType>
+template <typename OutputType>
 double signatureSimilarity(const SparseBitVect & fp1, const SparseBitVect & fp2, std::uint32_t l)
 {
-  using SignatureGenerator = Minhash::MinhashSignatureGenerator<OutputType, HashType>;
+  using SignatureGenerator = Minhash::MinhashSignatureGenerator<OutputType>;
   using Signature = Minhash::MinhashSignature<OutputType>;
 
   SignatureGenerator signatureGenerator(l);
@@ -57,29 +60,17 @@ void testMinhashSignatures()
       << "    fingerprint similarity: "
       << TanimotoSimilarity(*pFp1, *pFp2) << std::endl;
 
-    auto sim32_h1 = signatureSimilarity<std::uint32_t, Minhash::Hash1>(*pFp1, *pFp2, 256);
-    BOOST_LOG(rdErrorLog) << "    signature similarity (32, Hash1):" << sim32_h1 << std::endl;
-    TEST_ASSERT(std::fabs(sim32_h1 - 0.8125) < 1e-4);
+    auto sim32 = signatureSimilarity<std::uint32_t>(*pFp1, *pFp2, 256);
+    BOOST_LOG(rdErrorLog) << "    signature similarity (32):" << sim32 << std::endl;
+    TEST_ASSERT(std::fabs(sim32 - 0.8125) < 1e-6);
 
-    auto sim16_h1 = signatureSimilarity<std::uint16_t, Minhash::Hash1>(*pFp1, *pFp2, 256);
-    BOOST_LOG(rdErrorLog) << "    signature similarity (16, Hash1):" << sim16_h1 << std::endl;
-    TEST_ASSERT(std::fabs(sim16_h1 - 0.8125) < 1e-4);
-  
-    auto sim8_h1 = signatureSimilarity<std::uint8_t, Minhash::Hash1>(*pFp1, *pFp2, 256);
-    BOOST_LOG(rdErrorLog) << "    signature similarity ( 8, Hash1):" << sim8_h1 << std::endl;
-    TEST_ASSERT(std::fabs(sim8_h1 - 0.816406) < 1e-6);
-  
-    auto sim32_h2 = signatureSimilarity<std::uint32_t, Minhash::Hash2>(*pFp1, *pFp2, 256);
-    BOOST_LOG(rdErrorLog) << "    signature similarity (32, Hash2):" << sim32_h2 << std::endl;
-    TEST_ASSERT(std::fabs(sim32_h2 - 0.800781) < 1e-6);
-  
-    auto sim16_h2 = signatureSimilarity<std::uint16_t, Minhash::Hash2>(*pFp1, *pFp2, 256);
-    BOOST_LOG(rdErrorLog) << "    signature similarity (16, Hash2):" << sim16_h2 << std::endl;
-    TEST_ASSERT(std::fabs(sim16_h2 - 0.800781) < 1e-6);
-  
-    auto sim8_h2 = signatureSimilarity<std::uint8_t, Minhash::Hash2>(*pFp1, *pFp2, 256);
-    BOOST_LOG(rdErrorLog) << "    signature similarity ( 8, Hash2):" << sim8_h2 << std::endl;
-    TEST_ASSERT(std::fabs(sim8_h2 - 0.804688) < 1e-6);
+    auto sim16 = signatureSimilarity<std::uint16_t>(*pFp1, *pFp2, 256);
+    BOOST_LOG(rdErrorLog) << "    signature similarity (16):" << sim16 << std::endl;
+    TEST_ASSERT(std::fabs(sim16 - 0.8125) < 1e-6);
+
+    auto sim8 = signatureSimilarity<std::uint8_t>(*pFp1, *pFp2, 256);
+    BOOST_LOG(rdErrorLog) << "    signature similarity ( 8):" << sim8 << std::endl;
+    TEST_ASSERT(std::fabs(sim8 - 0.8125) < 1e-6);
   }
 }
 
@@ -100,7 +91,7 @@ void testLocalitySensitiveHashKeys()
 
     auto bands = 20;
     auto rows = 5;
-    auto signatureGenerator = Minhash::MinhashSignatureGenerator<std::uint32_t, Minhash::Hash2>(bands*rows);
+    auto signatureGenerator = Minhash::MinhashSignatureGenerator<std::uint32_t>(bands*rows);
 
     auto signature1 = signatureGenerator(pFp1->getBitSet()->begin(), pFp1->getBitSet()->end());
     auto keys1 = Minhash::LocalitySensitiveHashKeys(bands, rows, signature1);
@@ -131,8 +122,103 @@ void testLocalitySensitiveHashKeys()
     }
 
     BOOST_LOG(rdErrorLog) << "Number of matching LSH keys:" << matching << std::endl;
-    TEST_ASSERT(matching == 7);
+    TEST_ASSERT(matching == 8);
   }
+}
+
+void testEmptyInput()
+{
+  BOOST_LOG(rdErrorLog) << "-------------------------------------" << std::endl;
+  BOOST_LOG(rdErrorLog) << "    Minhash of an empty input Test" << std::endl;
+  {
+    Minhash::MinhashSignatureGenerator<std::uint32_t> signatureGenerator(16);
+    const std::vector<std::uint32_t> empty;
+    auto signature = signatureGenerator(empty.begin(), empty.end());
+    TEST_ASSERT(signature.size() == 16);
+    for (auto value : signature) {
+      TEST_ASSERT(value == std::numeric_limits<std::uint32_t>::max());
+    }
+  }
+}
+
+void testLocalitySensitiveHashKeysPreconditions()
+{
+  BOOST_LOG(rdErrorLog) << "----------------------------------------" << std::endl;
+  BOOST_LOG(rdErrorLog) << "    LocalitySensitiveHashKeys Preconditions Test" << std::endl;
+  {
+    const std::vector<std::uint32_t> input{1, 2, 3};
+
+    // the max number of bands is supported, and the keys have distinct prefixes
+    Minhash::MinhashSignatureGenerator<std::uint32_t> gen256(256);
+    auto signature256 = gen256(input.begin(), input.end());
+    auto keys = Minhash::LocalitySensitiveHashKeys(256, 1, signature256);
+    TEST_ASSERT(keys.size() == 256);
+    for (std::uint32_t band = 0; band < 256; ++band) {
+      TEST_ASSERT(keys[band] >> 24 == band);
+    }
+
+    auto throws = [](int bands, int rows, const auto & signature) {
+      try {
+        Minhash::LocalitySensitiveHashKeys(bands, rows, signature);
+      } catch (const Invar::Invariant &) {
+        return true;
+      }
+      return false;
+    };
+    Minhash::MinhashSignatureGenerator<std::uint32_t> gen257(257);
+    auto signature257 = gen257(input.begin(), input.end());
+    TEST_ASSERT(throws(257, 1, signature257));
+    TEST_ASSERT(throws(0, 1, signature256));
+    TEST_ASSERT(throws(1, 0, signature256));
+    TEST_ASSERT(throws(16, 15, signature256));
+  }
+}
+
+template <typename OutputType>
+void checkSignatureProperties()
+{
+  Minhash::MinhashSignatureGenerator<OutputType> signatureGenerator(256);
+  auto similarity = [&](const std::vector<std::uint32_t> & v1, const std::vector<std::uint32_t> & v2) {
+    return Minhash::TanimotoSimilarity(
+      signatureGenerator(v1.begin(), v1.end()), signatureGenerator(v2.begin(), v2.end()));
+  };
+
+  std::vector<std::uint32_t> input1;
+  std::vector<std::uint32_t> input2;
+  for (std::uint32_t i = 0; i < 40; ++i) {
+    input1.push_back(100 + i);
+    input2.push_back(1000 + i);
+  }
+
+  // identical inputs, also when the elements are visited in a different order
+  const std::vector<std::uint32_t> reversed(input1.rbegin(), input1.rend());
+  TEST_ASSERT(similarity(input1, input1) == 1.0);
+  TEST_ASSERT(similarity(input1, reversed) == 1.0);
+
+  // disjoint inputs
+  TEST_ASSERT(similarity(input1, input2) < 0.05);
+
+  // sharing the 0 element must not make the signatures identical
+  // (the exact similarity is 1/81)
+  input1.push_back(0);
+  input2.push_back(0);
+  TEST_ASSERT(similarity(input1, input2) < 0.05);
+
+  // a shorter signature is a prefix of a longer one
+  Minhash::MinhashSignatureGenerator<OutputType> shortSignatureGenerator(64);
+  auto signature = signatureGenerator(input1.begin(), input1.end());
+  auto shortSignature = shortSignatureGenerator(input1.begin(), input1.end());
+  TEST_ASSERT(shortSignature.size() == 64);
+  TEST_ASSERT(std::equal(shortSignature.begin(), shortSignature.end(), signature.begin()));
+}
+
+void testSignatureProperties()
+{
+  BOOST_LOG(rdErrorLog) << "-------------------------------------" << std::endl;
+  BOOST_LOG(rdErrorLog) << "    MinhashSignature Properties Test" << std::endl;
+  checkSignatureProperties<std::uint32_t>();
+  checkSignatureProperties<std::uint16_t>();
+  checkSignatureProperties<std::uint8_t>();
 }
 
 
@@ -142,6 +228,9 @@ int main(int, char *[])
 
   testMinhashSignatures();
   testLocalitySensitiveHashKeys();
+  testEmptyInput();
+  testSignatureProperties();
+  testLocalitySensitiveHashKeysPreconditions();
 
   return 0;
 }
