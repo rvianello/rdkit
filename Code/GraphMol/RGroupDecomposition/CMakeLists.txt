@@ -12,21 +12,25 @@ rdkit_headers(
   RGroupDecomp.h RGroupDecompParams.h RGroupDecompJSONParsers.h
   DEST GraphMol/RGroupDecomposition)
 
-if(RDK_BUILD_PYTHON_WRAPPERS)
+if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
   add_subdirectory(Wrap)
 endif()
 
-rdkit_test(testRGroupDecomp testRGroupDecomp.cpp
+if(RDK_BUILD_NANOBIND_WRAPPERS)
+  add_subdirectory(nbWrap)
+endif()
+
+rdkit_catch_test(testRGroupDecomp testRGroupDecomp.cpp
   LINK_LIBRARIES RGroupDecomposition)
 
-rdkit_test(testRGroupDecompInternals testRGroupInternals.cpp
+rdkit_catch_test(testRGroupDecompInternals testRGroupInternals.cpp
   LINK_LIBRARIES RGroupDecomposition)
 
 rdkit_catch_test(rgroupCatchTests catch_rgd.cpp 
   LINK_LIBRARIES RGroupDecomposition)
 
-find_package(Boost ${RDK_BOOST_VERSION} COMPONENTS program_options CONFIG)
-if(RDK_BUILD_CPP_TESTS AND Boost_FOUND)
+if (RDK_BUILD_CPP_TESTS AND NOT RDK_BUILD_CFFI_LIB AND NOT RDK_BUILD_MINIMAL_LIB)
+  find_package(Boost ${RDK_BOOST_VERSION} COMPONENTS program_options CONFIG)
   add_executable(gaExample GaExample.cpp)
   if(NOT Boost_USE_STATIC_LIBS)
     target_compile_definitions(gaExample PUBLIC -DBOOST_PROGRAM_OPTIONS_DYN_LINK)

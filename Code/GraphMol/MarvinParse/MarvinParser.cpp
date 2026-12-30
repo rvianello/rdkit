@@ -10,9 +10,9 @@
 
 // this file parses MRV file for molecules and reactions
 
+#include <algorithm>
 #include <string>
 #include <exception>
-#include <iostream>
 #include <fstream>
 #include <vector>
 #include <sstream>
@@ -26,14 +26,12 @@
 #include "MarvinDefs.h"
 #include <GraphMol/Conformer.h>
 #include <GraphMol/MolOps.h>
-#include <GraphMol/Atropisomers.h>
 #include <GraphMol/Chirality.h>
 
 #include <GraphMol/RDKitQueries.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
 
-#include "MarvinParser.h"
 
 #include <RDGeneral/StreamOps.h>
 #include <RDGeneral/FileParseException.h>
@@ -172,6 +170,9 @@ class MarvinCMLReader {
           query->setProp(common_properties::molFileAlias, marvinAtom->mrvAlias);
         }
         query->setQuery(makeAtomNullQuery());
+        query->setIsotope(marvinAtom->rgroupRef);
+        query->setProp(common_properties::_MolFileRLabel,
+                       static_cast<unsigned int>(marvinAtom->rgroupRef));
       }
 
       else if (symb.size() <= 2) {
@@ -291,6 +292,10 @@ class MarvinCMLReader {
       } else if (marvinBondType == "DATIVE") {
         bond = new Bond();
         type = Bond::DATIVE;
+        bType = 1;
+      } else if (marvinBondType == "HYDROGEN") {
+        bond = new Bond();
+        type = Bond::HYDROGEN;
         bType = 1;
       } else if (marvinBondType == "1") {
         type = Bond::SINGLE;
@@ -566,8 +571,9 @@ class MarvinCMLReader {
           atoms.push_back(mol->getAtomWithIdx(atomPtr));
         }
 
-        groups.emplace_back(groupPtr->groupType, std::move(atoms),
-                            std::move(bonds), groupPtr->groupNumber);
+        groups.emplace_back(
+            groupPtr->groupType, std::move(atoms), std::move(bonds),
+            static_cast<unsigned int>(std::max(groupPtr->groupNumber, 0)));
       }
       if (!groups.empty()) {
         mol->setStereoGroups(std::move(groups));
@@ -594,10 +600,9 @@ class MarvinCMLReader {
       mol->clearAllBondBookmarks();
 
       // calculate explicit valence on each atom:
-      for (RWMol::AtomIterator atomIt = mol->beginAtoms();
-           atomIt != mol->endAtoms(); ++atomIt) {
-        (*atomIt)->calcExplicitValence(false);
-        (*atomIt)->calcImplicitValence(false);
+      for (auto atom : mol->atoms()) {
+        atom->calcExplicitValence(false);
+        atom->calcImplicitValence(false);
       }
 
       // update the chirality and stereo-chemistry
@@ -614,14 +619,6 @@ class MarvinCMLReader {
       } else if (conf3d != nullptr) {
         mol->updatePropertyCache(false);
         MolOps::assignChiralTypesFrom3D(*mol, conf3d->getId(), true);
-      }
-
-      if (conf) {
-        Atropisomers::detectAtropisomerChirality(*mol, conf);
-      } else if (conf3d) {
-        Atropisomers::detectAtropisomerChirality(*mol, conf3d);
-      } else {
-        Atropisomers::detectAtropisomerChirality(*mol, nullptr);
       }
 
       ClearSingleBondDirFlags(*mol);

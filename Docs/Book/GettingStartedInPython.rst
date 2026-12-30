@@ -252,9 +252,9 @@ MDL Mol blocks are also available:
   <BLANKLINE>
     4  4  0  0  0  0  0  0  0  0999 V2000
       1.0607    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -0.0000   -1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -1.0607    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
       0.0000    1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+     -1.0607    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+     -0.0000   -1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
     1  2  1  0
     2  3  1  0
     3  4  1  0
@@ -273,9 +273,9 @@ To include names in the mol blocks, set the molecule's “_Name” property:
   <BLANKLINE>
     4  4  0  0  0  0  0  0  0  0999 V2000
       1.0607    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -0.0000   -1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -1.0607    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
       0.0000    1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+     -1.0607    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+     -0.0000   -1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
     1  2  1  0
     2  3  1  0
     3  4  1  0
@@ -306,9 +306,9 @@ You can either include 2D coordinates (i.e. a depiction):
   <BLANKLINE>
     4  4  0  0  0  0  0  0  0  0999 V2000
       1.0607   -0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -0.0000   -1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -1.0607    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
       0.0000    1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+     -1.0607    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+     -0.0000   -1.0607    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
     1  2  1  0
     2  3  1  0
     3  4  1  0
@@ -331,19 +331,19 @@ molecule before generating the conformer. This is essential to get good structur
   cyclobutane
        RDKit          3D
   <BLANKLINE>
-   12 12  0  0  0  0  0  0  0  0999 V2000
-      1.0257    0.2442   -0.0991 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -0.2041    0.9236    0.4320 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -1.0443   -0.2424   -0.0253 C   0  0  0  0  0  0  0  0  0  0  0  0
-      0.2102   -0.9939   -0.3417 C   0  0  0  0  0  0  0  0  0  0  0  0
-      1.4192    0.7683   -0.9787 H   0  0  0  0  0  0  0  0  0  0  0  0
-      1.8181    0.1486    0.6820 H   0  0  0  0  0  0  0  0  0  0  0  0
-     -0.1697    1.0826    1.5236 H   0  0  0  0  0  0  0  0  0  0  0  0
-     -0.5360    1.8377   -0.1050 H   0  0  0  0  0  0  0  0  0  0  0  0
-     -1.6809   -0.0600   -0.8987 H   0  0  0  0  0  0  0  0  0  0  0  0
-     -1.6510   -0.6193    0.8225 H   0  0  0  0  0  0  0  0  0  0  0  0
-      0.4659   -1.7768    0.3858 H   0  0  0  0  0  0  0  0  0  0  0  0
-      0.3467   -1.3126   -1.3975 H   0  0  0  0  0  0  0  0  0  0  0  0
+    12 12  0  0  0  0  0  0  0  0999 V2000
+      1.0248    0.3041   -0.0998 C   0  0  0  0  0  0  0  0  0  0  0  0
+      -0.2411    0.9181    0.4409 C   0  0  0  0  0  0  0  0  0  0  0  0
+      -1.0337   -0.3015   -0.0127 C   0  0  0  0  0  0  0  0  0  0  0  0
+      0.2593   -0.9705   -0.3871 C   0  0  0  0  0  0  0  0  0  0  0  0
+      1.4161    0.8403   -0.9765 H   0  0  0  0  0  0  0  0  0  0  0  0
+      1.7864    0.2002    0.6974 H   0  0  0  0  0  0  0  0  0  0  0  0
+      -0.2401    1.0872    1.5327 H   0  0  0  0  0  0  0  0  0  0  0  0
+      -0.6297    1.7982   -0.1185 H   0  0  0  0  0  0  0  0  0  0  0  0
+      -1.7062   -0.1231   -0.8647 H   0  0  0  0  0  0  0  0  0  0  0  0
+      -1.5552   -0.7284    0.8705 H   0  0  0  0  0  0  0  0  0  0  0  0
+      0.5419   -1.7520    0.3599 H   0  0  0  0  0  0  0  0  0  0  0  0
+      0.3773   -1.2724   -1.4421 H   0  0  0  0  0  0  0  0  0  0  0  0
     1  2  1  0
     2  3  1  0
     3  4  1  0
@@ -370,10 +370,10 @@ If we don't want the Hs in our later analysis, they are easy to remove:
         RDKit          3D
   <BLANKLINE>
     4  4  0  0  0  0  0  0  0  0999 V2000
-      1.0257    0.2442   -0.0991 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -0.2041    0.9236    0.4320 C   0  0  0  0  0  0  0  0  0  0  0  0
-     -1.0443   -0.2424   -0.0253 C   0  0  0  0  0  0  0  0  0  0  0  0
-      0.2102   -0.9939   -0.3417 C   0  0  0  0  0  0  0  0  0  0  0  0
+      1.0248    0.3041   -0.0998 C   0  0  0  0  0  0  0  0  0  0  0  0
+      -0.2411    0.9181    0.4409 C   0  0  0  0  0  0  0  0  0  0  0  0
+      -1.0337   -0.3015   -0.0127 C   0  0  0  0  0  0  0  0  0  0  0  0
+      0.2593   -0.9705   -0.3871 C   0  0  0  0  0  0  0  0  0  0  0  0
     1  2  1  0
     2  3  1  0
     3  4  1  0
@@ -457,7 +457,7 @@ You can also request individual bonds or atoms:
 
   >>> m.GetAtomWithIdx(0).GetSymbol()
   'C'
-  >>> m.GetAtomWithIdx(0).GetExplicitValence()
+  >>> m.GetAtomWithIdx(0).GetValence(Chem.ValenceType.EXPLICIT)
   2
   >>> m.GetBondWithIdx(0).GetBeginAtomIdx()
   0
@@ -517,7 +517,7 @@ More detail about the smallest set of smallest rings (SSSR) is available:
   >>> list(ssr[0])
   [1, 2, 3]
   >>> list(ssr[1])
-  [4, 5, 2, 3]
+  [2, 3, 4, 5]
 
 As the name indicates, this is a symmetrized SSSR; if you are interested in the number of “true” SSSR, use the GetSSSR function (note that in this case there's no difference).
 
@@ -579,9 +579,9 @@ This can be changed with the :py:func:`rdkit.Chem.rdmolops.Kekulize` function:
   rdkit.Chem.rdchem.BondType.AROMATIC
   >>> Chem.Kekulize(m)
   >>> m.GetBondWithIdx(0).GetBondType()
-  rdkit.Chem.rdchem.BondType.DOUBLE
-  >>> m.GetBondWithIdx(1).GetBondType()
   rdkit.Chem.rdchem.BondType.SINGLE
+  >>> m.GetBondWithIdx(1).GetBondType()
+  rdkit.Chem.rdchem.BondType.DOUBLE
 
 By default, the bonds are still marked as being aromatic:
 
@@ -1709,6 +1709,33 @@ A better, atom-centric, representation might be C1CCC[$(C-c)]1.  When the
 completeAromaticRings option is set to False, a larger MCES is found, with just
 the pyridine nitrogen atom not matching the corresponding phenyl carbon atom.
 
+There are 2 ways of getting an MCES that is just a single fragment.  The first is
+to use the option `opts.singleLargestFrag = True`.  The second is to use the method
+`opts.allBestMCESs`, find the result with the largest single fragment and use
+its `largestFragmentOnly`.  The two methods are equivalent - the first
+option does this internally.
+
+The result of the singleLargestFrag option may not be the largest single possible
+fragment in common between the two molecules.  For example, consider the 2 molecules
+
+.. image:: images/rascal_1.png
+
+There are 8 multi-fragment MCESs, all with 12 bonds, of which one of the ones with
+the largest single fragment is
+
+.. image:: images/rascal_2.png
+
+The single largest fragment is thus the 3-propylpiperidine.  However, if you use
+rdFMCS with the same pair of molecules, you get
+
+.. image:: images/rascal_3.png
+
+Which has a 10 atom, 9 bond fragment which cannot be part of a fragmented MCES of
+12 bonds, so doesn't appear in the Rascal results set.  If you are sure you will
+only ever be interested in the single largest fragment in common, you should use
+rdFMCS.
+
+
 Clustering with Rascal
 ======================
 
@@ -2554,7 +2581,7 @@ reaction to be reconstructed:
 
   >>> newRxn = AllChem.ReactionFromPNGString(png)
   >>> AllChem.ReactionToSmarts(newRxn)
-  '[#6H:5]1:[#6H:6]:[#6:7]2:[#6H:8]:[#7:9]:[#6H:10]:[#6H:11]:[#6:12]:2:[#6:3](:[#6H:4]:1)-[#6:2](=[#8:1])-[#8].[#7-:13]=[#7+:14]=[#7-:15]>[#6](-[#17])-[#17].[#6](=[#8])(-[#6](=[#8])-[#17])-[#17]>[#6H:5]1:[#6H:6]:[#6:7]2:[#6H:8]:[#7:9]:[#6H:10]:[#6H:11]:[#6:12]:2:[#6:3](:[#6H:4]:1)-[#6:2](=[#8:1])-[#7:13]=[#7+:14]=[#7-:15]'
+  '[#6:5]1:[#6:6]:[#6:7]2:[#6:8]:[#7:9]:[#6:10]:[#6:11]:[#6:12]:2:[#6:3](:[#6:4]:1)-[#6:2](=[#8:1])-[#8].[#7-:13]=[#7+:14]=[#7-:15]>[#6](-[#17])-[#17].[#6](=[#8])(-[#6](=[#8])-[#17])-[#17]>[#6:5]1:[#6:6]:[#6:7]2:[#6:8]:[#7:9]:[#6:10]:[#6:11]:[#6:12]:2:[#6:3](:[#6:4]:1)-[#6:2](=[#8:1])-[#7:13]=[#7+:14]=[#7-:15]'
 
 Advanced Reaction Functionality
 ===============================
@@ -2889,7 +2916,7 @@ If the molecule has coordinates, then the features will also have reasonable loc
   >>> feats[0].GetPos()
   <rdkit.Geometry.rdGeometry.Point3D object at 0x...>
   >>> list(feats[0].GetPos())
-  [2.07..., -2.335..., 0.0]
+  [-2.402..., -1.619..., 0.0]
 
 
 2D Pharmacophore Fingerprints
@@ -2938,7 +2965,7 @@ fingerprints, a task which is done using the
   >>> len(fp)
   885
   >>> fp.GetNumOnBits()
-  57
+  13
 
 Details about the bits themselves, including the features that are
 involved and the binned distance matrix between the features, can be
@@ -2947,7 +2974,7 @@ obtained from the signature factory:
 .. doctest::
 
   >>> list(fp.GetOnBits())[:5]
-  [1, 2, 6, 7, 8]
+  [1, 2, 7, 8, 14]
   >>> sigFactory.GetBitDescription(1)
   'Acceptor Acceptor |0 1|1 0|'
   >>> sigFactory.GetBitDescription(2)
@@ -2955,11 +2982,11 @@ obtained from the signature factory:
   >>> sigFactory.GetBitDescription(8)
   'Acceptor Donor |0 2|2 0|'
   >>> list(fp.GetOnBits())[-5:]
-  [704, 706, 707, 708, 714]
-  >>> sigFactory.GetBitDescription(707)
-  'Donor Donor PosIonizable |0 1 2|1 0 1|2 1 0|'
-  >>> sigFactory.GetBitDescription(714)
-  'Donor Donor PosIonizable |0 2 2|2 0 0|2 0 0|'
+  [108, 115, 156, 281, 324]
+  >>> sigFactory.GetBitDescription(281)
+  'Acceptor Donor Donor |0 2 1|2 0 2|1 2 0|'
+  >>> sigFactory.GetBitDescription(324)
+  'Acceptor Donor PosIonizable |0 1 2|1 0 2|2 2 0|'
 
 For the sake of convenience (to save you from having to edit the fdef
 file every time) it is possible to disable particular feature types
@@ -2973,7 +3000,7 @@ within the SigFactory:
   510
   >>> fp2 = Generate.Gen2DFingerprint(mol,sigFactory)
   >>> fp2.GetNumOnBits()
-  36
+  9
 
 Another possible set of feature definitions for 2D pharmacophore
 fingerprints in the RDKit are those published by Gobbi and
@@ -3232,6 +3259,302 @@ out the code will automatically assign labels:
 R-group decomposition is actually pretty complex, so there's a lot more there.
 Hopefully this is enough to get you started. 
 
+
+Searching Synthon Spaces
+************************
+
+A number of companies, notably `Enamine <https://enamine.net>`_ and `ChemSpace <https://chem-space.com>`_,
+provide very large libraries of compounds in synthon form.  Enumerating and searching them is infeasible due
+to their enormous sizes, on the order of 10s of billions of compounds.  They can, however, be searched efficiently in
+synthon form.  Currently the RDKit can be used to query these libraries by
+
+* substructure: returning those products that match a SMARTS string or MOL query
+* fingerprint Tanimoto similarity: returning products which match a query molecule within a given Tanimoto similarity using any of the available fingerprint generators.
+* RASCAL similarity: returning products which match a query molecule within a given Johnson similarity
+* shape similarity: uses the rdGaussianShape Tversky similarity to return products that match a query 3D conformer above a given threshold.
+
+How It Works
+============
+
+The synthon space is provided in a format similar to: ::
+
+    SMILES	synton_id	synton#	reaction_id
+    c1ccccc1C(=O)[1*]	1-1	0	amide-1
+    C1CCCCC1C(=O)[1*]	1-2	0	amide-1
+    Clc1ccccc1C(=O)[1*]	1-3	0	amide-1
+    CCCCC(=O)[1*]	1-4	0	amide-1
+    [1*]N1CCCC1		2-1	1	amide-1
+    [1*]NCCCCC		2-2	1	amide-1
+    [1*]NCC1CC1		2-3	1	amide-1
+
+which describes a library of amides built from 2 synthons.  There are 4 examples for the first synthon and
+3 for the second, giving a total of 12 products.  Each product is formed by taking a synthon from the first
+set and another from the second and combining them by removing the attachment atoms ([1*] in this case),
+and adding a bond between the atoms the attachment atoms were bonded to.  Both Enamine and ChemSpace use
+transuranic elements (uranium, neptunium, plutonium and americium) as the attachment atoms.  Libraries with
+up to 4 synthons per product are supported.
+
+In order to perform the search, the query molecule is fragmented by cutting all combinations of bonds that give rise
+to a maximum number of fragments.  The maximum is the largest number of synthon sets in any reaction in the space,
+and will most likely be between 2 and 4.  There is not a maximum on the number of bonds used in the cutting, because
+2 non-ring bonds will give rise to 3 fragments, but 4 ring bonds may also do so, 2 splitting one ring and the other 2
+a different ring in the query.
+This produces a large number of fragment sets, where each set is produced by cutting one particular combination
+of bonds.  Each fragment in the set is compared with synthons in one column of the synthons for each reaction
+thus identifying combinations of synthons that might match the query.  These combinations are enumerated and
+a final comparison with the query performed to select the hit set.  The algorithm is largely similar to that
+described by `Liphardt and Sander <https://doi.org/10.1021/acs.jcim.3c00290>`_.
+
+Database Preparation
+====================
+
+The databases are normally supplied in text form, and can be used as such:
+
+.. doctest::
+
+  >>> from rdkit import Chem
+  >>> from rdkit.Chem import rdSynthonSpaceSearch, rdFingerprintGenerator
+  >>> import os
+  >>> RDBASE = os.environ["RDBASE"]
+  >>> synthonspace = rdSynthonSpaceSearch.SynthonSpace()
+  >>> textFile = f"{RDBASE}/Code/GraphMol/SynthonSpaceSearch/data/amide_space.txt"
+  >>> synthonspace.ReadTextFile(textFile)
+  >>> print(f"Number of reactions : {synthonspace.GetNumReactions()}")
+  Number of reactions : 1
+  >>> print(f"Number of products : {synthonspace.GetNumProducts()}")
+  Number of products : 12
+
+It is also possible to use an RDKit-specific binary format.
+If you are only going to do substructure searching, there's no great advantage in doing this.
+However, a large amount of pre-processing is required before the data are searchable by fingerprint or
+shape which can be time consuming. For example, preparing the fingerprints for the REAL database
+takes hours.  Preparing a database of shapes for the shape-searching option is even more time-consuming.  Each synthon
+is built into a small sample molecule using other relevant synthons in the database and a conformational
+expansion performed including enumeration of stereocentres if appropriate.  This all adds up to a lot of work per
+synthon.  It is therefore strongly recommended that a binary database is created before use in these cases.
+
+The fingerprints are written to the DB file, which means that the file must be searched using exactly the same type
+in order to get meaningful results.  This will be checked at runtime.  You may need to keep several versions of the
+database, labelled accordingly.
+
+.. doctest::
+
+  >>> fpgen = rdFingerprintGenerator.GetRDKitFPGenerator(fpSize=2048)
+  >>> synthonspace.BuildSynthonFingerprints(fpgen)
+  >>> dbFile = "amide_library_rdkit.spc"
+  >>> synthonspace.WriteDBFile(dbFile)
+
+There is also a convenience function for performing the conversion in one go:
+
+.. doctest::
+
+  >>> fpgen = rdFingerprintGenerator.GetMorganGenerator(fpSize=2048)
+  >>> shapeBuildOptions = rdSynthonSpaceSearch.ShapeBuildParams()
+  >>> rdSynthonSpaceSearch.ConvertTextToDBFile(textFile, dbFile, fpgen, shapeBuildOptions)
+
+although under the hood it does exactly the same steps.  The same database can have fingerprints, shapes or both.
+
+The binary database is read using the appropriate function:
+
+.. doctest::
+
+  >>> synthonspace.ReadDBFile(f"{RDBASE}/Code/GraphMol/SynthonSpaceSearch/data/idorsia_toy_space_a.spc")
+
+
+Memory Usage
+============
+
+The 2024-09 REAL database requires about 10GB of RAM, FreedomSpace 2024-09 about 3.5GB.  They should both therefore
+be searchable on an average laptop.
+
+Substructure Searching
+======================
+
+Any query molecule can be used for substructure searching.  The full set of query features supported by the RDKit is
+allowed.  However, queries that use recursive SMARTS or other more complicated features may be noticeably slower.
+Results are returned in a `rdSynthonSpaceSearch.SearchResults` object.
+
+.. doctest::
+
+  >>> spc = rdSynthonSpaceSearch.SynthonSpace()
+  >>> spc.ReadDBFile(f"{RDBASE}/Code/GraphMol/SynthonSpaceSearch/data/idorsia_toy_space_a.spc")
+  >>> qmol = Chem.MolFromSmarts("s1cccc1C(=O)Cn1nn(c(-c)c1)")
+  >>> results = spc.SubstructureSearch(qmol)
+  >>> print(f"Number of hits : {len(results.GetHitMolecules())}")
+  Number of hits : 50
+
+Substructure searches should take no more than a few seconds on a machine with average performance, although this will
+depend on the generality and complexity of the query and the number of hits returned.
+
+The search can be given an optional parameters object that can control various aspects of the search:
+
+.. doctest::
+
+  >>> params = rdSynthonSpaceSearch.SynthonSpaceSearchParams()
+  >>> params.maxHits = 10
+  >>> params.timeOut = 10
+  >>> results = spc.SubstructureSearch(qmol, params=params)
+  >>> print(f"Number of hits : {len(results.GetHitMolecules())}")
+  Number of hits : 10
+
+The timeout is specified in seconds; if the given time is exceeded all results found thus far will be returned.  The method
+`results.GetTimedOut()` will report whether or not that has occurred.  The `maxHits` parameter defaults to 1000.  If
+set to -1, all hits will be returned.  It can happen that having looked at the first 1000 hits, you may wish to examine
+the following 1000 in the hit list.  The parameter `hitStart` allows this.
+
+As well as returning the first hits, the parameter `randomSample`, if set True, will return a random sampling of the
+possible hits.
+
+Fingerprint Similarity Searching
+================================
+
+The synthon space can also be searched by fingerprint similarity.  The fingerprint generator used to make the query
+fingerprints must be exactly the same as that used to create the DB file.  The SynthonSpace can report the infoString
+of the fingerprint generator it was used with, which will help if there is a mismatch.  At present there is no way
+of using the infoString directly to create a fingerprint generator, so it must be examined visually.
+
+.. doctest::
+
+  >>> print(spc.GetSynthonFingerprintType())
+  Common arguments : countSimulation=0 fpSize=2048 bitsPerFeature=2 includeChirality=0 --- RDKitFPArguments minPath=1 maxPath=7 useHs=1 branchedPaths=1 useBondOrder=1 --- RDKitFPEnvGenerator --- RDKitFPAtomInvGenerator --- No bond invariants generator
+
+The similarity metric is hard-coded to use the Tanimoto coefficient.  The default similarity cutoff for the search
+is 0.5, which is a reasonable starting value for a Morgan fingerprint of radius 2.  Note that in the similarity search,
+you will get the first `maxHits` hits that pass the threshold, not necessarily the best hits.  The search attempts to
+bring the most similar matches towards the start of the hit list by ordering the synthons that match a fragment in
+descending order of similarity, but this does not always bring the most similar products to the fore.
+
+Once the search has assembled a set of likely synthon combinations that might match the query by similarity, a two stage
+screen is used.  The fingerprints of the synthons are added together and the Tversky similarity to the query fingerprint
+calculated.  If this is above the threshold then the hit molecule is made, a fingerprint generated and that compared with
+the query fingerprint.  If that similarity passes the threshold, the hit is accepted.  The first, approximate,
+comparison may cause genuine hits to be missed, so there is a parameter `approxSimilarityAdjuster` that lowers the
+threshold for the first test.  It defaults to 0.1.  The higher the value the fewer hits will be missed, but at the
+expense of longer search times.
+
+Shape Similarity Searching
+==========================
+
+For shape searching, the query needs to have at least 1 3D conformer.  It will only search the first conformer, however,
+and will ignore any others.  The similarity value used is the combination similarity returned by rdGaussianShape - the
+Tversky similarities of the shape and color overlaps of the query and hit.  The search procedure is the same as for the
+other search types, but much slower.  Verifying the hits involves a conformation expansion and overlay with the query.
+As with the database preparation, a user-defined conformation generator may be supplied.  It makes sense that the
+same generator is used for database preparation and the subsequent searching but this is not checked or enforced.
+
+The query molecule can be in 1 or 2 unconnected pieces.  The latter case is intended for use in Fragment-Based Drug
+Design (FBDD) to find molecules that can connect 2 fragments in different pockets.
+
+Limiting Hits
+=============
+
+The sizes of the hits can be limited by setting appropriate values to the SynthonSpaceSearchParams object.  Maximum and
+minimum values can be set for the number of heavy atoms, the number of chiral atoms and the molecular weight.
+
+
+Incremental Search
+==================
+
+If the number of hits is large, the results object returned by `spc.SubstructureSearch` and
+friends may consume a significant amount of memory, because one `ROMol` is constructed for
+each hit.  To avoid this problem, use the incremental versions of the search routines, in which
+results are returned via a user-supplied callback function instead of in a search results object:
+
+.. doctest::
+
+  >>> params = rdSynthonSpaceSearch.SynthonSpaceSearchParams()
+  >>> params.toTryChunkSize = 10
+  >>> smiles = []
+  >>> def callback(mols):
+  ...     for mol in mols:
+  ...             smiles.append(Chem.MolToSmiles(mol))
+  ...
+  >>> spc.SubstructureSearchIncremental(qmol, callback, params=params)
+  >>> print(f"Number of hits : {len(smiles)}")
+  Number of hits : 50
+
+In this example, the chunk size was set to 10, so the callback will receive chunks of at most
+10 molecules instead of the full hit size.  The callback function stores just the SMILES of
+the molecules instead of the molecules themselves; when the callback returns, the memory for
+the molecules is reclaimed.  In practice, choose a value for `toTryChunkSize` of at least 100
+in order to amortize the (small) overhead of invoking the callback function for each chunk.
+
+Possible Hits File
+==================
+
+As an alternative to an incremental search, there is the facility to write a possible hits file containing
+all the likely synthon combinations that have been assembled in the first stage of the search.  At this point
+the search can be stopped if desired:
+
+.. code-block:: python
+
+    params = rdSynthonSpaceSearch.SynthonSpaceSearchParams()
+    params.possibleHitsFile = "possible_hits.txt"
+    params.writePossibleHitsAndStop = True
+
+The format of the file is a SMILES string and a molecule name i.e. standard SMILES format.  The SMILES string
+comprises the synthon SMILES, '.'-separated ready for input into `rdmolops.molzip` and the molecule name is the
+same as the final product would receive, i.e. a list of the synthon names and the reaction.
+
+Each of the searcher objects has an API point to read designated lines of this file and perform the appropriate
+verification of it as a hit.  In the example below, the first 100 lines of the possible hits file are read and
+checked using the RASCAL searcher.  It makes sense if the parameters used are the same as those used to create
+the possible hits file, but that is not enforced.
+
+.. code-block:: python
+
+    params = rdSynthonSpaceSearch.SynthonSpaceSearchParams()
+    params.possibleHitsFile = "r_poss_hits_a.txt"
+    rascalOpts = rdRascalMCES.RascalOptions()
+    results = synthonspace.RascalSearch(Chem.MolFromSmiles("c12ccc(C)cc1[nH]nc2C(=O)NCc1cncs1"),
+                                             rascalOpts, params)
+    results = synthonspace.RascalSearch(Chem.MolFromSmiles("c12ccc(C)cc1[nH]nc2C(=O)NCc1cncs1"),
+                                             rascalOpts, params, 0, 100)
+
+The reason for the possible hits file is to allow large-scale parallelisation of the hit verification process.  If you
+are interested in more than a few hundred hits, the verification stage can be the time-consuming part.
+The FreedomSpace 5.0 database is some 300 billion structures - a similarity or substructure search of this is likely to
+result in several million possible hits for all but the most discriminating queries.  Zipping the synthons into the
+final structure can itself take some minutes for hit sets of this size, and then fingerprint or conformation generation
+and checking for similarity to the query takes longer again. Since the possible hits file is just a text file it is
+a trivial matter to divide it into pieces and run each piece as a separate process, doing all the pieces in parallel.
+
+Whilst there is the facility to perform the validation step with the relevant `SynthonSpaceSearcher` object, the
+validation step is just a combination of standard RDKit functions (e.g. fingerprint generation and Tanimoto calculation)
+so it can be done independently.  For example, if you have a GPU at hand, you could use the
+`NVIDIA nvMolKit code <https://greglandrum.github.io/rdkit-blog/posts/2026-02-28-nvmolkit-clustering.html>`_ for
+very rapid processing.
+
+Conformation Generators
+=======================
+The shape searching requires a conformation generator both to create the database of synthon shapes and also to
+generate conformers of the possible hits for checking against the query.  By default it uses the RDKit conformer
+generator, and there are various options available in the `ShapeBuildParams` and `SynthonSpaceSearchParams` parameter
+objects to control this.  However, if you want more control you can provide your own function which will be used
+instead.  This can be a more precisely controlled instance of the RDKit conformer generator or another one entirely,
+such as `CONFORGE <https://pubs.acs.org/doi/10.1021/acs.jcim.3c00563>`_.  The function should take two parameters, a SMILES
+string and the number of required conformers and return a Chem.Mol object.
+
+The hit verification code can be run in multi-threaded mode.  However, if you are running the search as a Python
+program rather than, for example, C++, the function you pass in will be a Python function that will capture the GIL
+which will severely hamper the parallel processing.  It is generally much more efficient in this case to use the
+`Possible Hits File`_ functionality and run the verification in parallel on chunks of the possible hits file rather
+than as a single multi-threaded python call.
+
+A final thing to note is that the hits recovered very much depend on the conformations generated both for the synthons
+and the final molecules.  The more conformers sampled at either of these stages, the more likely that you get a shape
+match to the query at the cost of increased memory use and run times.  This is especially pertinent for the RDKit's
+distance geometry conformation generator which, being
+a stochastic process, produces different conformations from run to run unless the same random number seed is used each
+time.  It is also occasionally the case that the same code compiled with different compilers (clang on macOS, gcc
+on Linux, for example) will produce different conformers even with the same seed.  Also, a synthon
+in one molecule will quite probably be put into different conformers from the same synthon in a different molecule
+even with the same random number seed given.  All this is to say that the hits from a given query are not definitive
+except under tightly controlled circumstances.  If you use the same query and same random number seeds on the same
+machine and the same shape database you will get the same hits each time.  If there is any variation in any of these,
+this is not guaranteed.  You should get similar hits, and the hit sets may even overlap, but you cannot expect exactly
+the same hits.
+
 Non-Chemical Functionality
 **************************
 
@@ -3274,7 +3597,7 @@ These are accessible using Python's help command:
   >>> m.GetNumAtoms()
   7
   >>> help(m.GetNumAtoms) 
-  Help on method GetNumAtoms:
+  Help on method GetNumAtoms...
   <BLANKLINE>
   GetNumAtoms(...) method of rdkit.Chem.rdchem.Mol instance
       GetNumAtoms( (Mol)self [, (int)onlyHeavy=-1 [, (bool)onlyExplicit=True]]) -> int :
@@ -3403,6 +3726,21 @@ You can make this more concise using a context manager, which takes care of the 
   >>> Chem.MolToSmiles(mw)
   'C=CC.CC.O'
 
+Hs can't be removed with ``Chem.RemoveHs()`` or ``Chem.RemoveAllHs()`` while
+a batch edit is in progress; commit (or roll back) the batch edit first:
+
+.. doctest::
+
+  >>> mw = Chem.RWMol(Chem.AddHs(m))
+  >>> mw.BeginBatchEdit()
+  >>> Chem.RemoveHs(mw)
+  Traceback (most recent call last):
+    ...
+  ValueError: Hs can't be removed from a molecule with a batch edit in progress
+  >>> mw.CommitBatchEdit()
+  >>> Chem.MolToSmiles(Chem.RemoveHs(mw))
+  'C=CC=CC(C)=O'
+
 It is even easier to generate nonsense using the RWMol than it
 is with standard molecules.  If you need chemically reasonable
 results, be certain to sanitize the results.
@@ -3440,12 +3778,13 @@ will give results that are unappealing.  For example, the SSSR for
 cubane only contains 5 rings, even though there are
 “obviously” 6. This problem can be fixed by implementing a *small*
 (instead of *smallest*) set of smallest rings algorithm that returns
-symmetric results.  This is the approach that we took with the RDKit.
+symmetric results. This is the approach that we took with the RDKit
+in :py:func:`rdkit.Chem.GetSymmSSSR`; we return the set of "Relevant 
+Cycles" calculated using the RingDecomposerLib library [#RDL]_.
 
-Because it is sometimes useful to be able to count how many SSSR rings
-are present in the molecule, there is a
-:py:func:`rdkit.Chem.rdmolops.GetSSSR` function, but this only returns the
-SSSR count, not the potentially non-unique set of rings.
+Because it is sometimes useful to know the "true" SSSR rings, there
+is a :py:func:`rdkit.Chem.GetSSSR` function which returns this
+potentially non-unique set of rings.
 
 
 List of Available Descriptors
@@ -3842,7 +4181,7 @@ All of the available filters can also be considered at once. Additional informat
 .. [#brenk] Brenk, R.; Schipani, A.; James, D.; Krasowski, A.; Gilbert, I. H.; Frearson, J.; Wyatt, P. G. "Lessons Learnt from Assembling Screening Libraries for Drug Discovery for Neglected Diseases." *ChemMedChem* **3**:435–444 (2008)
 .. [#jadhav] Jadhav, A.; Ferreira, R. S.; Klumpp, C.; Mott, B. T.; Austin, C. P.; Inglese, J.; Thomas, C. J.; Maloney, D. J.; Shoichet, B. K.; Simeonov, A. "Quantitative Analyses of Aggregation, Autofluorescence, and Reactivity Artifacts in a Screen for Inhibitors of a Thiol Protease." *J. Med. Chem.* **53**:37–51 (2010)
 .. [#doveston] Doveston, R. G.; Tosatti, P.; Dow, M.; Foley, D. J.; Li, H. Y.; Campbell, A. J.; House, D.; Churcher, I.; Marsden, S. P.; Nelson, A. "A Unified Lead-Oriented Synthesis of over Fifty Molecular Scaffolds." *Org. Biomol. Chem.* **13**:859–865. (2014)
-
+.. [#RDL] Flachsenberg, F.; Andresen, N.; Rarey, M. "RingDecomposerLib: An Open-Source Implementation of Unique Ring Families and Other Cycle Bases." *J. Chem. Inf. Model.* **57**:122-126 (2017) https://github.com/rareylab/RingDecomposerLib
 
 License
 *******

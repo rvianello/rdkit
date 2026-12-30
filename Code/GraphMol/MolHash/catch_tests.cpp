@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2019-2022 Greg Landrum
+//  Copyright (C) 2019-2025 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -15,7 +15,6 @@
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include "MolHash.h"
 
-#include <iostream>
 #include <fstream>
 
 using namespace RDKit;
@@ -411,6 +410,9 @@ TEST_CASE("tautomer v2") {
         data = {
             {{"CC=O", "C=CO"}, {}},
             {{"CCC=O", "CC=CO"}, {"C=CCO"}},
+            // this next one is the specific test to ensure that amino acid
+            // stereochemistry is not lost
+            {{"CCC(=O)NC", "CCC(O)=NC"}, {"CC=C(O)NC"}},
             {{"CC(=O)CC(=O)C", "C=C(O)CC(=O)C", "CC(=O)C=C(O)C",
               "C=C(O)C=C(O)C", "C=C(O)CC(O)=C"},
              {}},
@@ -432,16 +434,17 @@ TEST_CASE("tautomer v2") {
              {}},
             {{"CC(=O)C=CC", "C=C(O)C=CC"}, {"CC(=O)CC=C"}},
             {{"N=C1N=CN(C)C2N=CNC=21", "NC1N=CN(C)C2=NC=NC2=1"}, {}},
-            {{
-                 "S=C1N=CN=C2NC=NC12",
-                 "S=C2C1N=CN=C1NC=N2",
-
-             },
-             {
-                 "S=C1NC=NC2N=CNC1=2",
-                 "S=C1N=CN=C2N=CNC12",
-                 "S=C2C1NC=NC1=NC=N2",
-             }},
+            {
+                {
+                    "S=C1N=CN=C2NC=NC12",
+                    "S=C2C1N=CN=C1NC=N2",
+                    "S=C1NC=NC2N=CNC1=2",
+                    "S=C1N=CN=C2N=CNC12",
+                    "S=C2C1NC=NC1=NC=N2",
+                    "S=C2C1NC=NC=1NC=N2",
+                },
+                {},
+            },
             {{"S=C1NC=NC2N=CNC1=2", "S=C1NC=NC2NC=NC1=2", "SC1=NC=NC2N=CNC1=2"},
              {}},
             {{"CC1=CN=CN1", "CC1CN=CN=1"}, {}},
@@ -449,8 +452,9 @@ TEST_CASE("tautomer v2") {
                  "N1C(=O)NC(=O)C2C=NNC=21",
                  "N1C(=O)NC(=O)C2=CNNC2=1",
                  "N1C(=O)NC(=O)C2=CNNC2=1",
+                 "N1C(=O)NC(=O)C2CN=NC=21",
              },
-             {"N1C(=O)NC(=O)C2CN=NC=21", "N1C(=O)NC(=O)C2CN=NC2=1"}},
+             {"N1C(=O)NC(=O)C2CN=NC2=1"}},
             // ---------------------------
             // more stereochemistry
             // ---------------------------
@@ -467,14 +471,45 @@ TEST_CASE("tautomer v2") {
                  "C1C=CC=C2C=C(O)NC=12",
              }},
             // ---------------------------
-            // some areas for potential improvement
+            // E/Z isomers with heteroaromatic rings
             // ---------------------------
-            // these two are tautomers, but the current algorithm does not catch
-            // them
-            // problematic because pyridine is recognized as tautomeric
-            {{"c1ccccc1/C=C/c1ncccc1", "c1ccccc1/C=C\\c1ncccc1",
-              "c1ccccc1C=Cc1ncccc1"},
-             {}},
+            // Stilbene with pyridyl: E and Z are NOT tautomers and should have
+            // different hashes. Previously the algorithm incorrectly treated
+            // aromatic heteroatoms like pyridine N as tautomeric candidates,
+            // causing stereo to be stripped.
+            {{"c1ccccc1/C=C/c1ncccc1"},  // in ChEMBL (CHEMBL1877619)
+             {"c1ccccc1/C=C\\c1ncccc1", "c1ccccc1C=Cc1ncccc1"}},
+            // 5-benzylidenerhodanine: E/Z isomers are NOT tautomers and should
+            // have different hashes. The exocyclic C=C to phenyl should
+            // preserve stereochemistry.
+            {{"O=C1NC(=S)S/C1=C/c2ccccc2"},  // in ChEMBL (CHEMBL4796170)
+             {"O=C1NC(=S)S/C1=C\\c2ccccc2", "O=C1NC(=S)SC1=Cc2ccccc2"}},
+            // E/Z hydrazones with exocyclic C=N to a ring: E and Z isomers
+            // are NOT tautomers and should have different hashes.
+            {{"c1ccccc1N/N=C2\\CCCCC2C"},  // in SureChEMBL (11696321)
+             {"c1ccccc1N/N=C2/CCCCC2C", "c1ccccc1NN=C2CCCCC2C"}},
+            // ---------------------------
+            // stereocenters near amide bonds should not be destroyed
+            // by extension through flagged bonds
+            // ---------------------------
+            // proline-like stereocenter between two amide C=O groups
+            {{"NC(=O)[C@H]1CCCN1C=O"},
+             {"NC(=O)[C@@H]1CCCN1C=O"}},  // in SureChEMBL (8959051)
+            // stereocenters near amide bonds on pyrrolidine ring
+            {{"CC(=O)N[C@H]1CCNC1"},
+             {"CC(=O)N[C@@H]1CCNC1",
+              "CC(=O)NC1CCNC1"}},  // in SureChEMBL (39850)
+            // stereocenter adjacent to pyrimidine/pyrazole: enantiomers should
+            // differ (stereocenter connected via single non-conjugated N-C
+            // bond)
+            {{"C[C@H](c1ccccc1)Nc2ncc(c(n2)Nc3cc([nH]n3)C4CC4)Cl"},  // in
+                                                                     // SureChEMBL
+                                                                     // (4072338)
+             {"C[C@@H](c1ccccc1)Nc2ncc(c(n2)Nc3cc([nH]n3)C4CC4)Cl"}},
+            // diastereomers on indole ring: aromatic C should not pull in
+            // stereocenters
+            {{"C[C@@H]1Cc2c3ccccc3[nH]c2[C@@H](N1CC(F)(F)F)c4cc(ccc4Cl)OCCNCCCF"},
+             {"C[C@@H]1Cc2c3ccccc3[nH]c2[C@H](N1CC(F)(F)F)c4cc(ccc4Cl)OCCNCCCF"}},  // in ChEMBL CHEMBL5972799
         };
     for (const auto &[same, diff] : data) {
       std::unique_ptr<RWMol> m{SmilesToMol(same[0])};
@@ -930,6 +965,260 @@ TEST_CASE("v2 tautomers, carboxylic acids, amids, and related structures") {
       auto hsh =
           MolHash::MolHash(m.get(), MolHash::HashFunction::HetAtomTautomerv2);
       CHECK(hsh == ref);
+    }
+  }
+}
+
+TEST_CASE("github #8205: order dependence in tautomer hash") {
+  SECTION("as reported") {
+    auto mol1 = R"CTAB(
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 15 16 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C -0.006857 -1.225143 0.000000 0
+M  V30 2 C -1.242571 -0.508286 0.000000 0
+M  V30 3 C -2.481143 -1.220000 0.000000 0
+M  V30 4 C -2.484000 -2.648571 0.000000 0
+M  V30 5 N -1.248286 -3.365429 0.000000 0
+M  V30 6 C -0.009714 -2.653714 0.000000 0
+M  V30 7 O -3.722571 -3.360572 0.000000 0
+M  V30 8 N -1.239714 0.920286 0.000000 0
+M  V30 9 C 1.549143 3.346571 0.000000 0
+M  V30 10 C 2.260857 2.108000 0.000000 0
+M  V30 11 C 1.302857 1.048286 0.000000 0
+M  V30 12 C -0.001143 1.632000 0.000000 0
+M  V30 13 C 0.151143 3.052571 0.000000 0
+M  V30 14 C -1.251227 -4.793997 0.000000 0
+M  V30 15 C -0.908467 4.010717 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 2 2 3
+M  V30 3 1 3 4
+M  V30 4 1 4 5
+M  V30 5 1 5 6
+M  V30 6 2 6 1
+M  V30 7 2 4 7
+M  V30 8 1 2 8
+M  V30 9 1 9 10
+M  V30 10 1 10 11
+M  V30 11 1 11 12
+M  V30 12 1 12 13
+M  V30 13 1 13 9
+M  V30 14 1 12 8 CFG=1
+M  V30 15 1 5 14
+M  V30 16 1 13 15
+M  V30 END BOND
+M  V30 END CTAB
+M  END)CTAB"_ctab;
+    REQUIRE(mol1);
+    auto mol2 = v2::SmilesParse::MolFromSmiles(MolToSmiles(*mol1));
+    REQUIRE(mol2);
+    auto hsh1 =
+        MolHash::MolHash(mol1.get(), MolHash::HashFunction::HetAtomTautomerv2);
+    auto hsh2 =
+        MolHash::MolHash(mol2.get(), MolHash::HashFunction::HetAtomTautomerv2);
+    CHECK(hsh1 == hsh2);
+    // make sure the chirality wasn't destroyed
+    CHECK(hsh1.find("@") != std::string::npos);
+  }
+  SECTION("tests for the same issue from #8320 report") {
+    std::vector<std::string> smileses = {
+        "CC(=O)N[C@H](C)S(N)(=O)=O",
+        "O=P(O)(O)[C@@H](O)c1cccc2ccccc12",
+    };
+    for (const auto &smiles : smileses) {
+      INFO(smiles);
+      auto m = v2::SmilesParse::MolFromSmiles(smiles);
+      REQUIRE(m);
+      auto hsh =
+          MolHash::MolHash(m.get(), MolHash::HashFunction::HetAtomTautomerv2);
+      INFO(hsh);
+      CHECK(hsh.find("@") != std::string::npos);
+    }
+  }
+}
+
+TEST_CASE("examples found in ChEMBL") {
+  SECTION("things that should match") {
+    std::vector<std::pair<std::string, std::string>> smileses = {
+        {"S1(Nc2ccccc2N1)(=O)(=O)", "O=S1(=O)Nc2ccccc2N1"},
+        {"c1ccccc1CN=C=S", "S=C=NCc1ccccc1"},
+        {"O=C1NCCC1", "OC1=NCCC1"},
+        {"c1no[n+]([O-])c1", "n1o[n+](cc1)[O-]"},
+    };
+    for (const auto &[smi1, smi2] : smileses) {
+      INFO(smi1 + " " + smi2);
+      auto m1 = v2::SmilesParse::MolFromSmiles(smi1);
+      REQUIRE(m1);
+      auto hsh1 =
+          MolHash::MolHash(m1.get(), MolHash::HashFunction::HetAtomTautomerv2);
+      auto m2 = v2::SmilesParse::MolFromSmiles(smi2);
+      REQUIRE(m2);
+      auto hsh2 =
+          MolHash::MolHash(m2.get(), MolHash::HashFunction::HetAtomTautomerv2);
+      CHECK(hsh1 == hsh2);
+    }
+  }
+
+  SECTION("specific problems") {
+    std::vector<std::pair<std::string, std::string>> data = {
+        {"NNC(=O)CC1=NNC(=O)C1",
+         "[NH2]-[N]:[C](:[O]):[C]:[C]1:[C]:[C](:[O]):[N]:[N]:1_6_0"},
+        {"Cc1ncn2c1NC=NC2N",
+         "[C]:[C]1:[N]:[C]:[N]2:[C](-[NH2]):[N]:[C]:[N]:[C]:1:2_7_0"},
+        {"Nc1nc2c(c(=O)[nH]1)CC=N2",
+         "[N]:[C]1:[N]:[C](:[O]):[C]2:[C]:[C]:[N]:[C]:2:[N]:1_6_0"},
+        {"NC(N)=[N+]1CCc2ccccc2C1",
+         "[NH2]-[C](-[NH2])=[N+]1-[CH2]-[CH2]-[c]2:[cH]:[cH]:[cH]:[cH]:[c]:2-[CH2]-1_0_0"},
+        {"O=S1(=Nc2ccncc2)CCCCC1",
+         "[O]=[S]1(=[N]-[C]2:[C]:[C]:[N]:[C]:[C]:2)-[CH2]-[CH2]-[CH2]-[CH2]-[CH2]-1_4_0"},
+    };
+    for (const auto &[smiles, ref] : data) {
+      INFO(smiles);
+      auto m = v2::SmilesParse::MolFromSmiles(smiles);
+      REQUIRE(m);
+      auto hsh =
+          MolHash::MolHash(m.get(), MolHash::HashFunction::HetAtomTautomerv2);
+      CHECK(hsh == ref);
+    }
+  }
+}
+
+TEST_CASE("github #8405: some tautomer mismatches") {
+  SECTION("things that should match") {
+    std::vector<std::vector<std::string>> smilesSets = {
+        {
+            "O=C1CC(C)NC(=O)C1",
+            "OC1=CC(C)N=C(C1)O",
+            "OC1=CC(C)NC(C1)=O",
+            "O=C1CC(C)N=C(C1)O",
+        },
+    };
+    for (const auto &smileses : smilesSets) {
+      auto m0 = v2::SmilesParse::MolFromSmiles(smileses[0]);
+      REQUIRE(m0);
+      auto hsh0 =
+          MolHash::MolHash(m0.get(), MolHash::HashFunction::HetAtomTautomerv2);
+      for (auto i = 1u; i < smileses.size(); ++i) {
+        auto smi = smileses[i];
+        INFO(smi);
+        auto m = v2::SmilesParse::MolFromSmiles(smi);
+        REQUIRE(m);
+        auto hsh =
+            MolHash::MolHash(m.get(), MolHash::HashFunction::HetAtomTautomerv2);
+        CHECK(hsh == hsh0);
+      }
+    }
+  }
+}
+
+TEST_CASE("github #8654: stereogroups incorrectly included in hash") {
+  SECTION("as reported") {
+    auto m =
+        "O=C(N[C@H]1C[C@@H](C(=O)O)[C@@H]2C[C@H]12)C1CC(=O)N(Cc2ccccn2)C1 |&1:3,5,9,11|"_smiles;
+    REQUIRE(m);
+    auto m2 =
+        "O=C(N[C@H]1C[C@@H](C(=O)O)[C@@H]2C[C@@H]21)C1CC(=O)N(Cc2ccccn2)C1"_smiles;
+    REQUIRE(m2);
+    bool useCxSmiles = true;
+    {
+      auto cxToSkip = SmilesWrite::CXSmilesFields::CX_ALL;
+      auto hsh1 =
+          MolHash::MolHash(m.get(), MolHash::HashFunction::HetAtomTautomerv2,
+                           useCxSmiles, cxToSkip);
+      auto hsh2 =
+          MolHash::MolHash(m2.get(), MolHash::HashFunction::HetAtomTautomerv2,
+                           useCxSmiles, cxToSkip);
+      CHECK(hsh1 == hsh2);
+    }
+    {
+      auto cxToSkip = SmilesWrite::CXSmilesFields::CX_ENHANCEDSTEREO;
+      auto hsh1 =
+          MolHash::MolHash(m.get(), MolHash::HashFunction::HetAtomTautomerv2,
+                           useCxSmiles, cxToSkip);
+      auto hsh2 =
+          MolHash::MolHash(m2.get(), MolHash::HashFunction::HetAtomTautomerv2,
+                           useCxSmiles, cxToSkip);
+      CHECK(hsh1 == hsh2);
+    }
+  }
+}
+
+TEST_CASE("exclude atoms with properties") {
+  SECTION("basics") {
+    auto m = "OC=CC"_smiles;
+    REQUIRE(m);
+    RWMol m2(*m);
+    auto hsh1 = MolHash::MolHash(&m2, MolHash::HashFunction::HetAtomTautomerv2);
+    CHECK(hsh1 == "[CH3]-[C]:[C]:[O]_3_0");
+
+    for (auto i : {0, 1, 2}) {
+      INFO("excluding atom " + std::to_string(i));
+      RWMol m3(*m);
+      m3.getAtomWithIdx(i)->setProp(MolHash::excludeFromTautomerismProp, "1");
+      auto hsh2 =
+          MolHash::MolHash(&m3, MolHash::HashFunction::HetAtomTautomerv2);
+      CHECK(hsh2 == "[CH3]-[CH]=[CH]-[OH]_0_0");
+    }
+  }
+  SECTION("more complex example") {
+    auto m = "OC=CC=C"_smiles;
+    REQUIRE(m);
+    RWMol m2(*m);
+    auto hsh1 = MolHash::MolHash(&m2, MolHash::HashFunction::HetAtomTautomerv2);
+    CHECK(hsh1 == "[C]:[C]:[C]:[C]:[O]_6_0");
+
+    {
+      RWMol m3(*m);
+      m3.getAtomWithIdx(3)->setProp(MolHash::excludeFromTautomerismProp, "1");
+      auto hsh2 =
+          MolHash::MolHash(&m3, MolHash::HashFunction::HetAtomTautomerv2);
+      CHECK(hsh2 == "[CH2]=[CH]-[C]:[C]:[O]_3_0");
+    }
+    {
+      RWMol m3(*m);
+      m3.getAtomWithIdx(4)->setProp(MolHash::excludeFromTautomerismProp, "1");
+      auto hsh2 =
+          MolHash::MolHash(&m3, MolHash::HashFunction::HetAtomTautomerv2);
+      CHECK(hsh2 == "[CH2]=[C]:[C]:[C]:[O]_4_0");
+    }
+  }
+}
+
+TEST_CASE("exclude bonds with properties") {
+  SECTION("basics") {
+    auto m = "OC=CC"_smiles;
+    REQUIRE(m);
+    RWMol m2(*m);
+    auto hsh1 = MolHash::MolHash(&m2, MolHash::HashFunction::HetAtomTautomerv2);
+    CHECK(hsh1 == "[CH3]-[C]:[C]:[O]_3_0");
+
+    for (auto i : {0, 1}) {
+      INFO("excluding bond " + std::to_string(i));
+      RWMol m3(*m);
+      m3.getBondWithIdx(i)->setProp(MolHash::excludeFromTautomerismProp, "1");
+      auto hsh2 =
+          MolHash::MolHash(&m3, MolHash::HashFunction::HetAtomTautomerv2);
+      CHECK(hsh2 == "[CH3]-[CH]=[CH]-[OH]_0_0");
+    }
+  }
+  SECTION("more complex example") {
+    auto m = "OC=CC=C"_smiles;
+    REQUIRE(m);
+    RWMol m2(*m);
+    auto hsh1 = MolHash::MolHash(&m2, MolHash::HashFunction::HetAtomTautomerv2);
+    CHECK(hsh1 == "[C]:[C]:[C]:[C]:[O]_6_0");
+
+    {
+      RWMol m3(*m);
+      m3.getBondWithIdx(2)->setProp(MolHash::excludeFromTautomerismProp, "1");
+      auto hsh2 =
+          MolHash::MolHash(&m3, MolHash::HashFunction::HetAtomTautomerv2);
+      CHECK(hsh2 == "[CH2]=[CH]-[C]:[C]:[O]_3_0");
     }
   }
 }

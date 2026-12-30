@@ -85,7 +85,10 @@ class ConjElectrons {
     HAVE_CATION = (1 << 1),
     HAVE_ANION = (1 << 2)
   } ConjElectronsFlags;
-  typedef enum { FP_BONDS = (1 << 0), FP_ATOMS = (1 << 1) } FPFlags;
+  typedef enum {
+    FP_BONDS = (1 << 0),
+    FP_ATOMS = (1 << 1)
+  } FPFlags;
   ConjElectrons(ResonanceMolSupplier *parent, unsigned int groupIdx);
   ConjElectrons(const ConjElectrons &ce);
   ~ConjElectrons();
@@ -179,7 +182,9 @@ class AtomElectrons {
     STACKED = (1 << 2),
     HAS_MULTIPLE_BOND = (1 << 3),
   } AtomElectronsFlags;
-  typedef enum { NEED_CHARGE_BIT = 1 } AllowedBondFlag;
+  typedef enum {
+    NEED_CHARGE_BIT = 1
+  } AllowedBondFlag;
   AtomElectrons(ConjElectrons *parent, const Atom *a);
   AtomElectrons(ConjElectrons *parent, const AtomElectrons &ae);
   ~AtomElectrons() = default;
@@ -227,7 +232,9 @@ class AtomElectrons {
 
 class BondElectrons {
  public:
-  typedef enum { DEFINITIVE = (1 << 0) } BondElectronsFlags;
+  typedef enum {
+    DEFINITIVE = (1 << 0)
+  } BondElectronsFlags;
   BondElectrons(ConjElectrons *parent, const Bond *b);
   BondElectrons(ConjElectrons *parent, const BondElectrons &be);
   ~BondElectrons() = default;
@@ -285,11 +292,10 @@ void sanitizeMol(RWMol &mol) {
 // resonance structure which has been assembled
 void fixExplicitImplicitHs(ROMol &mol) {
   mol.clearComputedProps(false);
-  for (ROMol::AtomIterator ai = mol.beginAtoms(); ai != mol.endAtoms(); ++ai) {
-    (*ai)->clearComputedProps();
-    (*ai)->setNumExplicitHs((*ai)->getNumImplicitHs() +
-                            (*ai)->getNumExplicitHs());
-    (*ai)->updatePropertyCache();
+  for (const auto atom : mol.atoms()) {
+    atom->clearComputedProps();
+    atom->setNumExplicitHs(atom->getNumImplicitHs() + atom->getNumExplicitHs());
+    atom->updatePropertyCache();
   }
 }
 }  // end of namespace ResonanceUtils
@@ -1442,14 +1448,14 @@ void ResonanceMolSupplier::mainLoop(unsigned int ti, unsigned int nt) {
 // atoms and bonds which do not belong to a conjugated group are given
 // index -1
 void ResonanceMolSupplier::assignConjGrpIdx() {
+  unsigned int na = d_mol->getNumAtoms();
+  d_atomConjGrpIdx.resize(na, -1);
   unsigned int nb = d_mol->getNumBonds();
   if (!nb) {
     return;
   }
   std::stack<unsigned int> bondIndexStack;
   d_bondConjGrpIdx.resize(nb, -1);
-  unsigned int na = d_mol->getNumAtoms();
-  d_atomConjGrpIdx.resize(na, -1);
   for (d_nConjGrp = 0; true; ++d_nConjGrp) {
     for (const auto b : d_mol->bonds()) {
       unsigned int i = b->getIdx();

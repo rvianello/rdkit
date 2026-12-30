@@ -135,17 +135,18 @@ class RingMembershipSize {
   RingSizeMembershipMap d_ringSizeMembershipMap;
 };
 
-const std::uint32_t RingMembershipSize::IS_AROMATIC_BIT = (1 << 31);
+const std::uint32_t RingMembershipSize::IS_AROMATIC_BIT = (1u << 31);
 
 RingMembershipSize::RingMembershipSize(const ROMol &mol) {
   static const unsigned int MAX_NUM_RINGS = (0xFFFFFFFF >> 1);
   const RingInfo *ringInfo = mol.getRingInfo();
-  const VECT_INT_VECT &atomRings = ringInfo->atomRings();
+  const auto atomRings = ringInfo->atomRings();
   PRECONDITION(atomRings.size() < MAX_NUM_RINGS, "Too many rings");
   for (std::uint32_t ringIdx = 0; ringIdx < atomRings.size(); ++ringIdx) {
-    unsigned int ringSize = atomRings[ringIdx].size();
+    const auto ring = atomRings[ringIdx];
+    unsigned int ringSize = ring.size();
     std::uint32_t ringIdxWithAromaticFlag = ringIdx;
-    bool ringIsAromatic = isRingAromatic(mol, atomRings[ringIdx]);
+    bool ringIsAromatic = isRingAromatic(mol, ring);
     if (ringIsAromatic) {
       ringIdxWithAromaticFlag |= IS_AROMATIC_BIT;
     }
@@ -155,7 +156,7 @@ RingMembershipSize::RingMembershipSize(const ROMol &mol) {
                .insert(std::make_pair(ringSize, RingMembershipMap()))
                .first;
     }
-    for (int atomIdxIt : atomRings[ringIdx]) {
+    for (int atomIdxIt : ring) {
       auto it2 = it->second.find(atomIdxIt);
       if (it2 == it->second.end()) {
         it2 = it->second.insert(std::make_pair(atomIdxIt, RingMembership()))
@@ -302,9 +303,9 @@ bool isAromaticAtomType(const unsigned int atomType) {
   return (aromaticTypes.find(atomType) != aromaticTypes.end());
 }
 
-bool isRingAromatic(const ROMol &mol, const INT_VECT &ringIndxVect) {
+bool isRingAromatic(const ROMol &mol, std::span<const int> ringIndxVect) {
   bool isAromatic = true;
-  for (unsigned int i = 0; isAromatic && (i < ringIndxVect.size() - 1); ++i) {
+  for (unsigned int i = 0; isAromatic && (i + 1 < ringIndxVect.size()); ++i) {
     isAromatic = (mol.getBondBetweenAtoms(ringIndxVect[i], ringIndxVect[i + 1])
                       ->getBondType() == Bond::AROMATIC);
   }
@@ -315,16 +316,16 @@ bool isRingAromatic(const ROMol &mol, const INT_VECT &ringIndxVect) {
 bool isAtomInAromaticRingOfSize(const Atom *atom, const unsigned int ringSize) {
   bool isAromatic = false;
   const ROMol &mol = atom->getOwningMol();
-  const VECT_INT_VECT &atomRings = mol.getRingInfo()->atomRings();
+  const auto atomRings = mol.getRingInfo()->atomRings();
 
   if (atom->getIsAromatic()) {
     for (unsigned int i = 0; (!isAromatic) && (i < atomRings.size()); ++i) {
-      if ((atomRings[i].size() != ringSize) ||
-          (std::find(atomRings[i].begin(), atomRings[i].end(),
-                     atom->getIdx()) == atomRings[i].end())) {
+      const auto ring = atomRings[i];
+      if ((ring.size() != ringSize) ||
+          (std::find(ring.begin(), ring.end(), atom->getIdx()) == ring.end())) {
         continue;
       }
-      isAromatic = isRingAromatic(mol, atomRings[i]);
+      isAromatic = isRingAromatic(mol, ring);
     }
   }
 
@@ -451,7 +452,7 @@ bool areAtomsInSameRingOfSize(const ROMol &mol, const unsigned int ringSize,
                               const unsigned int numAtoms, ...) {
   unsigned int i;
   bool areInSameRingOfSize = false;
-  const VECT_INT_VECT &atomRings = mol.getRingInfo()->atomRings();
+  const auto atomRings = mol.getRingInfo()->atomRings();
   unsigned int idx;
   va_list atomIdxs;
 
@@ -478,7 +479,7 @@ bool areAtomsInSameAromaticRing(const ROMol &mol, const unsigned int idx1,
   unsigned int i;
   unsigned int j;
   bool areInSameAromatic = false;
-  const VECT_INT_VECT &atomRings = mol.getRingInfo()->atomRings();
+  const auto atomRings = mol.getRingInfo()->atomRings();
 
   if (mol.getAtomWithIdx(idx1)->getIsAromatic() &&
       mol.getAtomWithIdx(idx2)->getIsAromatic()) {
@@ -2412,7 +2413,7 @@ MMFFMolProperties::MMFFMolProperties(ROMol &mol, const std::string &mmffVariant,
 unsigned int MMFFMolProperties::getMMFFAngleType(const ROMol &mol,
                                                  const unsigned int idx1,
                                                  const unsigned int idx2,
-                                                 const unsigned int idx3) {
+                                                 const unsigned int idx3) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
 
   // ftp://ftp.wiley.com/public/journals/jcc/suppmat/17/553/MMFF-III_AppendixA.html
@@ -2454,7 +2455,7 @@ unsigned int MMFFMolProperties::getMMFFAngleType(const ROMol &mol,
 }
 
 // returns the MMFF bond type of the bond
-unsigned int MMFFMolProperties::getMMFFBondType(const Bond *bond) {
+unsigned int MMFFMolProperties::getMMFFBondType(const Bond *bond) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
   PRECONDITION(bond, "invalid bond");
 
@@ -2529,7 +2530,7 @@ const std::pair<unsigned int, unsigned int>
 MMFFMolProperties::getMMFFTorsionType(const ROMol &mol, const unsigned int idx1,
                                       const unsigned int idx2,
                                       const unsigned int idx3,
-                                      const unsigned int idx4) {
+                                      const unsigned int idx4) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
 
   const Bond *bondJK = mol.getBondBetweenAtoms(idx2, idx3);
@@ -2575,7 +2576,7 @@ MMFFMolProperties::getMMFFTorsionType(const ROMol &mol, const unsigned int idx1,
 // pointer to a MMFFBond object must be freed by the caller
 const ForceFields::MMFF::MMFFBond *
 MMFFMolProperties::getMMFFBondStretchEmpiricalRuleParams(const ROMol &,
-                                                         const Bond *bond) {
+                                                         const Bond *bond) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
 
   const MMFFBond *mmffBndkParams;
@@ -2879,7 +2880,7 @@ const ForceFields::MMFF::MMFFAngle *getMMFFAngleBendEmpiricalRuleParams(
 const ForceFields::MMFF::MMFFTor *
 MMFFMolProperties::getMMFFTorsionEmpiricalRuleParams(const ROMol &mol,
                                                      unsigned int idx2,
-                                                     unsigned int idx3) {
+                                                     unsigned int idx3) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
 
   const MMFFPropCollection *mmffProp = DefaultParameters::getMMFFProp();
@@ -3081,7 +3082,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
   double pChg = 0.0;
   double fChg = 0.0;
   boost::dynamic_bitset<> conjNBitVect(mol.getNumAtoms());
-  VECT_INT_VECT atomRings = mol.getRingInfo()->atomRings();
+  const auto atomRings = mol.getRingInfo()->atomRings();
   ROMol::ADJ_ITER nbrIdx;
   ROMol::ADJ_ITER endNbrs;
   ROMol::ADJ_ITER nbr2Idx;
@@ -3489,7 +3490,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
 
 bool MMFFMolProperties::getMMFFBondStretchParams(
     const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
-    unsigned int &bondType, MMFFBond &mmffBondStretchParams) {
+    unsigned int &bondType, MMFFBond &mmffBondStretchParams) const {
   const MMFFBondCollection *mmffBond = DefaultParameters::getMMFFBond();
   bool res = false;
   if (isValid()) {
@@ -3517,12 +3518,10 @@ bool MMFFMolProperties::getMMFFBondStretchParams(
   return res;
 }
 
-bool MMFFMolProperties::getMMFFAngleBendParams(const ROMol &mol,
-                                               const unsigned int idx1,
-                                               const unsigned int idx2,
-                                               const unsigned int idx3,
-                                               unsigned int &angleType,
-                                               MMFFAngle &mmffAngleBendParams) {
+bool MMFFMolProperties::getMMFFAngleBendParams(
+    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3, unsigned int &angleType,
+    MMFFAngle &mmffAngleBendParams) const {
   bool res = false;
   if (isValid() && mol.getBondBetweenAtoms(idx1, idx2) &&
       mol.getBondBetweenAtoms(idx2, idx3)) {
@@ -3569,7 +3568,7 @@ bool MMFFMolProperties::getMMFFStretchBendParams(
     const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
     const unsigned int idx3, unsigned int &stretchBendType,
     MMFFStbn &mmffStretchBendParams, MMFFBond mmffBondStretchParams[2],
-    MMFFAngle &mmffAngleBendParams) {
+    MMFFAngle &mmffAngleBendParams) const {
   bool res = false;
   if (isValid()) {
     const MMFFPropCollection *mmffProp = DefaultParameters::getMMFFProp();
@@ -3629,7 +3628,7 @@ bool MMFFMolProperties::getMMFFStretchBendParams(
 bool MMFFMolProperties::getMMFFTorsionParams(
     const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
     const unsigned int idx3, const unsigned int idx4, unsigned int &torsionType,
-    MMFFTor &mmffTorsionParams) {
+    MMFFTor &mmffTorsionParams) const {
   bool res = false;
   if (isValid() && mol.getBondBetweenAtoms(idx1, idx2) &&
       mol.getBondBetweenAtoms(idx2, idx3) &&
@@ -3669,12 +3668,10 @@ bool MMFFMolProperties::getMMFFTorsionParams(
   return res;
 }
 
-bool MMFFMolProperties::getMMFFOopBendParams(const ROMol &mol,
-                                             const unsigned int idx1,
-                                             const unsigned int idx2,
-                                             const unsigned int idx3,
-                                             const unsigned int idx4,
-                                             MMFFOop &mmffOopBendParams) {
+bool MMFFMolProperties::getMMFFOopBendParams(
+    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3, const unsigned int idx4,
+    MMFFOop &mmffOopBendParams) const {
   bool res = false;
   if (isValid() && mol.getBondBetweenAtoms(idx1, idx2) &&
       mol.getBondBetweenAtoms(idx2, idx3) &&
@@ -3702,7 +3699,7 @@ bool MMFFMolProperties::getMMFFOopBendParams(const ROMol &mol,
 
 bool MMFFMolProperties::getMMFFVdWParams(const unsigned int idx1,
                                          const unsigned int idx2,
-                                         MMFFVdWRijstarEps &mmffVdWParams) {
+                                         MMFFVdWRijstarEps &mmffVdWParams) const {
   bool res = false;
   if (isValid()) {
     const MMFFVdWCollection *mmffVdW = DefaultParameters::getMMFFVdW();

@@ -272,18 +272,27 @@ extern "C" CROMol parseMolBlob(char *data, int len) {
 }
 
 extern "C" CROMol parseMolCTAB(char *data, bool keepConformer, bool warnOnFail,
-                               bool asQuery) {
+                               bool asQuery, bool sanitize, bool removeHs) {
   RWMol *mol = nullptr;
 
   try {
     if (!asQuery) {
-      mol = MolBlockToMol(data);
+      mol = MolBlockToMol(data, sanitize, removeHs);
+      if (mol && !sanitize) {
+        mol->updatePropertyCache(false);
+        unsigned int failedOp;
+        unsigned int ops = MolOps::SANITIZE_ALL ^ MolOps::SANITIZE_PROPERTIES ^
+                           MolOps::SANITIZE_KEKULIZE;
+        MolOps::sanitizeMol(*mol, failedOp, ops);
+      }
     } else {
       mol = MolBlockToMol(data, false, false);
       if (mol != nullptr) {
         mol->updatePropertyCache(false);
         MolOps::setAromaticity(*mol);
-        MolOps::mergeQueryHs(*mol);
+        if (removeHs) {
+          MolOps::mergeQueryHs(*mol);
+        }
       }
     }
   } catch (...) {
@@ -601,8 +610,9 @@ extern "C" int molcmp(CROMol i, CROMol a) {
     smi1 = MolToSmiles(*im, useChirality);
     smi2 = MolToSmiles(*am, useChirality);
   } else {
-    smi1 = MolToCXSmiles(*im);
-    smi2 = MolToCXSmiles(*am);
+    RDKit::SmilesWriteParams sps;
+    smi1 = MolToCXSmiles(*im, sps, SmilesWrite::CXSmilesFields::CX_ALL_BUT_COORDS);
+    smi2 = MolToCXSmiles(*am, sps, SmilesWrite::CXSmilesFields::CX_ALL_BUT_COORDS);
   }
   return smi1 == smi2 ? 0 : (smi1 < smi2 ? -1 : 1);
 }
@@ -708,6 +718,14 @@ extern "C" double MolLogP(CROMol i) {
 extern "C" int MolNumAtoms(CROMol i) {
   const ROMol *im = (ROMol *)i;
   return im->getNumAtoms(false);
+}
+extern "C" int MolNumAtomsQMol(CROMol i) {
+  // unlike a sanitized mol, a qmol has no implicit valence/H count
+  // calculated, so getNumAtoms(false) (which sums in each atom's implicit
+  // and explicit Hs) would throw a precondition violation; count only the
+  // atoms that are actually present in the query graph instead.
+  const ROMol *im = (ROMol *)i;
+  return im->getNumAtoms(true);
 }
 extern "C" int MolNumHeavyAtoms(CROMol i) {
   const ROMol *im = (ROMol *)i;
@@ -819,18 +837,19 @@ extern "C" CROMol MolAdjustQueryProperties(CROMol i, const char *params) {
     std::string pstring(params);
     try {
       MolOps::parseAdjustQueryParametersFromJSON(p, pstring);
+      // read_json throws on malformed input; it must stay inside the try
+      std::istringstream ss;
+      ss.str(params);
+
+      boost::property_tree::ptree pt;
+      boost::property_tree::read_json(ss, pt);
+      includeGenericGroups = pt.get("setGenericQueryFromProperties", false);
     } catch (const ValueErrorException &e) {
       elog(ERROR, "MolAdjustQueryProperties: %s", e.what());
     } catch (...) {
       elog(WARNING,
            "adjustQueryProperties: Invalid argument \'params\' ignored");
     }
-    std::istringstream ss;
-    ss.str(params);
-
-    boost::property_tree::ptree pt;
-    boost::property_tree::read_json(ss, pt);
-    includeGenericGroups = pt.get("setGenericQueryFromProperties", false);
   }
 
   ROMol *mol = nullptr;
@@ -945,6 +964,9 @@ extern "C" int CBfpSize(CBfp a) {
 extern "C" double calcBitmapTanimotoSml(CBfp a, CBfp b) {
   auto *abv = (std::string *)a;
   auto *bbv = (std::string *)b;
+  if (abv->size() != bbv->size()) {
+    elog(ERROR, "attempt to compare fingerprints of different length");
+  }
   const auto *afp = (const unsigned char *)abv->c_str();
   const auto *bfp = (const unsigned char *)bbv->c_str();
   /* return CalcBitmapTanimoto(afp, bfp, abv->size()); */
@@ -954,6 +976,9 @@ extern "C" double calcBitmapTanimotoSml(CBfp a, CBfp b) {
 extern "C" double calcBitmapDiceSml(CBfp a, CBfp b) {
   auto *abv = (std::string *)a;
   auto *bbv = (std::string *)b;
+  if (abv->size() != bbv->size()) {
+    elog(ERROR, "attempt to compare fingerprints of different length");
+  }
   const auto *afp = (const unsigned char *)abv->c_str();
   const auto *bfp = (const unsigned char *)bbv->c_str();
   return CalcBitmapDice(afp, bfp, abv->size());
@@ -962,6 +987,9 @@ extern "C" double calcBitmapDiceSml(CBfp a, CBfp b) {
 double calcBitmapTverskySml(CBfp a, CBfp b, float ca, float cb) {
   auto *abv = (std::string *)a;
   auto *bbv = (std::string *)b;
+  if (abv->size() != bbv->size()) {
+    elog(ERROR, "attempt to compare fingerprints of different length");
+  }
   const auto *afp = (const unsigned char *)abv->c_str();
   const auto *bfp = (const unsigned char *)bbv->c_str();
   return CalcBitmapTversky(afp, bfp, abv->size(), ca, cb);

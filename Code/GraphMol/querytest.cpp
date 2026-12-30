@@ -14,7 +14,6 @@
 #include <GraphMol/RDKitQueries.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
-#include <iostream>
 
 using namespace RDKit;
 using namespace std;
@@ -411,6 +410,18 @@ void testQueryQueryMatches() {
     a1.expandQuery(makeAtomNumQuery(8), Queries::COMPOSITE_OR);
     TEST_ASSERT(a1.QueryMatch(&a2));
     TEST_ASSERT(a2.QueryMatch(&a1));
+  }
+
+  {
+    QueryAtom a1;
+    std::string excStr;
+    std::unique_ptr<ATOM_EQUALS_QUERY> q(makeAtomNumQuery(7));
+    try {
+      a1.expandQuery(q.get(), Queries::COMPOSITE_OR);
+    } catch (std::exception &e) {
+      excStr = e.what();
+    }
+    CHECK_INVARIANT(excStr == "Can't expand empty query", "");
   }
 
   // =====================================

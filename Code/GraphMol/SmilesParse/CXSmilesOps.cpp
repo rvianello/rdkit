@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2016-2021 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2016-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -9,7 +9,6 @@
 //
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/algorithm/string.hpp>
-#include <boost/lexical_cast.hpp>
 #include <boost/format.hpp>
 #include <RDGeneral/BoostEndInclude.h>
 #include <GraphMol/RDKitBase.h>
@@ -17,27 +16,31 @@
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/MolOps.h>
+#include <GraphMol/JointRing.h>
 
-#include <iostream>
-#include <algorithm>
 #include "SmilesWrite.h"
 #include "SmilesParse.h"
 #include "SmilesParseOps.h"
 #include <GraphMol/MolEnumerator/LinkNode.h>
-#include <GraphMol/Chirality.h>
+
+#include <algorithm>
+#include <array>
 #include <map>
+#include <string_view>
+#include <string>
 
 namespace SmilesParseOps {
 using namespace RDKit;
 
-const std::string cxsmilesindex = "_cxsmilesindex";
-const std::string cxsgTracker = "_sgTracker";
+constexpr std::string_view cxsmilesindex = "_cxsmilesindex";
+constexpr std::string_view cxsgTracker = "_sgTracker";
 
 // FIX: once this can be automated using constexpr, do so
-const std::vector<std::string_view> pseudoatoms{"Pol", "Mod"};
-const std::vector<std::string_view> pseudoatoms_p{"Pol_p", "Mod_p"};
+constexpr std::array<std::string_view, 2> pseudoatoms{"Pol", "Mod"};
+constexpr std::array<std::string_view, 2> pseudoatoms_p{"Pol_p", "Mod_p"};
 
-std::map<std::string, std::string> sgroupTypemap = {
+const std::map<std::string, std::string> sgroupTypemap = {
     {"n", "SRU"},   {"mon", "MON"}, {"mer", "MER"}, {"co", "COP"},
     {"xl", "CRO"},  {"mod", "MOD"}, {"mix", "MIX"}, {"f", "FOR"},
     {"any", "ANY"}, {"gen", "GEN"}, {"c", "COM"},   {"grf", "GRA"},
@@ -49,7 +52,9 @@ void addquery(Q *qry, std::string symbol, RDKit::RWMol &mol, unsigned int idx) {
   auto *qa = new QueryAtom(0);
   qa->setQuery(qry);
   qa->setNoImplicit(true);
-  mol.replaceAtom(idx, qa);
+  bool updateLabel = false;
+  bool preserveProps = true;
+  mol.replaceAtom(idx, qa, updateLabel, preserveProps);
   if (symbol != "") {
     mol.getAtomWithIdx(idx)->setProp(RDKit::common_properties::atomLabel,
                                      symbol);
@@ -98,7 +103,7 @@ void processCXSmilesLabels(RWMol &mol) {
         atom->clearProp(common_properties::atomLabel);
       }
     } else if (atom->getAtomicNum() == 0 && !atom->hasQuery() &&
-               atom->getSymbol() == "*") {
+               !atom->getIsotope() && atom->getSymbol() == "*") {
       addquery(makeAAtomQuery(), "", mol, atom->getIdx());
     }
   }
@@ -120,7 +125,7 @@ bool read_int(Iterator &first, Iterator last, unsigned int &res) {
   if (num.empty()) {
     return false;
   }
-  res = boost::lexical_cast<unsigned int>(num);
+  res = std::atoi(num.c_str());
   return true;
 }
 template <typename Iterator>
@@ -133,7 +138,7 @@ bool read_int_list(Iterator &first, Iterator last,
       ++first;
     }
     if (!num.empty()) {
-      res.push_back(boost::lexical_cast<unsigned int>(num));
+      res.push_back(std::atoi(num.c_str()));
     }
     if (first >= last || *first != sep) {
       break;
@@ -178,7 +183,7 @@ std::string read_text_to(Iterator &first, Iterator last, std::string delims) {
       }
       if (next > first + 2) {
         std::string blk = std::string(first + 2, next);
-        res += (char)(boost::lexical_cast<int>(blk));
+        res += (char)(std::atoi(blk.c_str()));
       }
       first = next + 1;
       start = first;
@@ -305,15 +310,22 @@ void finalizePolymerSGroup(RWMol &mol, SubstanceGroup &sgroup) {
   sgroup.setProp("XBCORR", xbcorr);
 }
 
-Bond *get_bond_with_smiles_idx(const ROMol &mol, unsigned idx) {
+Bond *get_bond_with_smiles_idx(RWMol &mol, unsigned idx) {
+  // SMILES ring-closure bonds are appended after the ordinary bonds. Only
+  // they need an explicit parse-order index; ordinary bond positions can be
+  // recovered by removing the earlier ring-closure slots.
+  unsigned int earlierRingBonds = 0;
   for (auto bnd : mol.bonds()) {
     unsigned int smilesIdx;
-    if (bnd->getPropIfPresent("_cxsmilesBondIdx", smilesIdx) &&
-        smilesIdx == idx) {
-      return bnd;
+    if (bnd->getPropIfPresent("_cxsmilesBondIdx", smilesIdx)) {
+      if (smilesIdx == idx) {
+        return bnd;
+      }
+      earlierRingBonds += smilesIdx < idx;
     }
   }
-  return nullptr;
+  const auto bondIdx = idx - earlierRingBonds;
+  return bondIdx < mol.getNumBonds() ? mol.getBondWithIdx(bondIdx) : nullptr;
 }
 
 }  // end of anonymous namespace
@@ -381,7 +393,7 @@ bool parse_atom_props(Iterator &first, Iterator last, RDKit::RWMol &mol,
       ++first;
     }
   }
-  if (first <= last && *first != '|' && *first != ',') {
+  if ((first > last) || (*first != '|' && *first != ',')) {
     return false;
   }
   if (*first != '|') {
@@ -437,13 +449,13 @@ bool parse_coords(Iterator &first, Iterator last, RDKit::RWMol &mol,
         std::vector<std::string> tokens;
         boost::split(tokens, tkn, boost::is_any_of(std::string(",")));
         if (tokens.size() >= 1 && tokens[0].size()) {
-          pt.x = boost::lexical_cast<double>(tokens[0]);
+          pt.x = std::atof(tokens[0].c_str());
         }
         if (tokens.size() >= 2 && tokens[1].size()) {
-          pt.y = boost::lexical_cast<double>(tokens[1]);
+          pt.y = std::atof(tokens[1].c_str());
         }
         if (tokens.size() >= 3 && tokens[2].size()) {
-          pt.z = boost::lexical_cast<double>(tokens[2]);
+          pt.z = std::atof(tokens[2].c_str());
           is3D = true;
         }
       }
@@ -510,6 +522,42 @@ bool parse_coordinate_bonds(Iterator &first, Iterator last, RDKit::RWMol &mol,
 }
 
 template <typename Iterator>
+bool parse_zero_bonds(Iterator &first, Iterator last, RDKit::RWMol &mol,
+                      unsigned int, unsigned int startBondIdx) {
+  // these look like: C1CCCCC~CCCC1 |Z:5|
+  if (first >= last || *first != 'Z') {
+    return false;
+  }
+  ++first;
+  if (first >= last || *first != ':') {
+    return false;
+  }
+  ++first;
+
+  while (first < last && *first >= '0' && *first <= '9') {
+    unsigned int bondIdx;
+    if (!read_int(first, last, bondIdx)) {
+      return false;
+    }
+    if (VALID_BNDIDX(bondIdx)) {
+      auto bond = get_bond_with_smiles_idx(mol, bondIdx - startBondIdx);
+
+      if (!bond) {
+        BOOST_LOG(rdWarningLog)
+            << "bond " << bondIdx
+            << " not found, cannot mark as zero order bond." << std::endl;
+        return false;
+      }
+      bond->setBondType(Bond::ZERO);
+    }
+    if (first < last && *first == ',') {
+      ++first;
+    }
+  }
+  return true;
+}
+
+template <typename Iterator>
 bool parse_unsaturation(Iterator &first, Iterator last, RDKit::RWMol &mol,
                         unsigned int startAtomIdx) {
   if (first + 1 >= last || *first != 'u') {
@@ -536,6 +584,63 @@ bool parse_unsaturation(Iterator &first, Iterator last, RDKit::RWMol &mol,
       ++first;
     }
   }
+  return true;
+}
+
+template <typename Iterator>
+bool parse_atoms_in_joint_rings(Iterator &first, Iterator last,
+                                RDKit::RWMol &mol,
+                                const unsigned int startAtomIdx,
+                                unsigned int &jrCounter) {
+  // these look like this: |jr:0,2,-3| meaning that atom 0 and 2 should be in
+  // the same ring but not -3
+  if (first >= last || *first != 'j' || first + 1 >= last ||
+      *(first + 1) != 'r') {
+    return false;
+  }
+  first += 2;
+  // check that we can read at least two more characters:
+  if (first >= last || *first != ':') {
+    return false;
+  }
+  ++first;
+
+  while (first < last && ((*first >= '0' && *first <= '9') || *first == '-')) {
+    bool excludeAtom = false;
+    if (*first == '-') {
+      excludeAtom = true;
+      first++;
+    }
+    unsigned int atomIdx;
+    if (!read_int(first, last, atomIdx)) {
+      return false;
+    }
+
+    if (VALID_ATIDX(atomIdx)) {
+      auto atom = mol.getAtomWithIdx(atomIdx - startAtomIdx);
+
+      JointRingIds element;
+      if (!atom->getPropIfPresent(common_properties::_CXJointRingIDs,
+                                  element)) {
+        if (!atom->hasQuery()) {
+          atom = QueryOps::replaceAtomWithQueryAtom(&mol, atom);
+        }
+        atom->expandQuery(makeAtomInRingQuery(), Queries::COMPOSITE_AND);
+      }
+
+      if (excludeAtom) {
+        element.excluded.emplace_back(jrCounter);
+      } else {
+        element.joint.emplace_back(jrCounter);
+      }
+      atom->setProp(common_properties::_CXJointRingIDs, element);
+    }
+
+    if (first < last && *first == ',') {
+      ++first;
+    }
+  }
+  ++jrCounter;
   return true;
 }
 
@@ -861,19 +966,20 @@ bool parse_polymer_sgroup(Iterator &first, Iterator last, RDKit::RWMol &mol,
   }
   first += 3;
 
-  std::string typ = read_text_to(first, last, ":");
+  const auto type_code = read_text_to(first, last, ":");
   ++first;
-  if (sgroupTypemap.find(typ) == sgroupTypemap.end()) {
+  const auto type = sgroupTypemap.find(type_code);
+  if (type == sgroupTypemap.end()) {
     return false;
   }
   bool keepSGroup = false;
-  SubstanceGroup sgroup(&mol, sgroupTypemap[typ]);
+  SubstanceGroup sgroup(&mol, type->second);
   sgroup.setProp(cxsmilesindex, nSGroups);
-  if (typ == "alt") {
+  if (type_code == "alt") {
     sgroup.setProp("SUBTYPE", std::string("ALT"));
-  } else if (typ == "ran") {
+  } else if (type_code == "ran") {
     sgroup.setProp("SUBTYPE", std::string("RAN"));
-  } else if (typ == "blk") {
+  } else if (type_code == "blk") {
     sgroup.setProp("SUBTYPE", std::string("BLO"));
   }
 
@@ -1153,7 +1259,8 @@ bool parse_doublebond_stereo(Iterator &first, Iterator last, RDKit::RWMol &mol,
         return false;
       }
 
-      Chirality::detail::setStereoForBond(mol, bond, stereo);
+      bool useCXOrdering = true;
+      Chirality::detail::setStereoForBond(mol, bond, stereo, useCXOrdering);
     }
     if (first < last && *first == ',') {
       ++first;
@@ -1322,6 +1429,13 @@ bool parse_enhanced_stereo(Iterator &first, Iterator last, RDKit::RWMol &mol,
               << "Atom " << aidx << " not found!" << std::endl;
           return false;
         }
+        if (std::ranges::find(atoms, atom) != atoms.end()) {
+          BOOST_LOG(rdWarningLog)
+              << "Atom " << aidx
+              << " appears more than once in stereo group specification!"
+              << std::endl;
+          return false;
+        }
         atoms.push_back(atom);
       }
     } else {
@@ -1373,6 +1487,7 @@ bool parse_it(Iterator &first, Iterator last, RDKit::RWMol &mol,
   ++first;
   unsigned int nSGroups = 0;
   unsigned int confIndex = 0;
+  unsigned int jrCounter = 0;
   while (first < last && *first != '|') {
     typename Iterator::difference_type length = std::distance(first, last);
     if (*first == '(') {
@@ -1404,6 +1519,10 @@ bool parse_it(Iterator &first, Iterator last, RDKit::RWMol &mol,
     } else if (*first == 'H') {
       if (!parse_coordinate_bonds(first, last, mol, Bond::HYDROGEN,
                                   startAtomIdx, startBondIdx)) {
+        return false;
+      }
+    } else if (*first == 'Z') {
+      if (!parse_zero_bonds(first, last, mol, startAtomIdx, startBondIdx)) {
         return false;
       }
     } else if (*first == '^') {
@@ -1439,6 +1558,11 @@ bool parse_it(Iterator &first, Iterator last, RDKit::RWMol &mol,
       }
     } else if (*first == 'u') {
       if (!parse_unsaturation(first, last, mol, startAtomIdx)) {
+        return false;
+      }
+    } else if (*first == 'j' && first + 1 < last && first[1] == 'r') {
+      if (!parse_atoms_in_joint_rings(first, last, mol, startAtomIdx,
+                                      jrCounter)) {
         return false;
       }
     } else if (*first == 's') {
@@ -1568,20 +1692,62 @@ getSortedStereoGroupsAndIndices(
   return {std::move(sgs), std::move(sgAtomIdxs)};
 }
 
-std::string quote_string(const std::string &txt) {
-  // FIX
-  return txt;
+bool is_alphanumeric(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+         (c >= 'a' && c <= 'z');
 }
 
-std::string quote_atomprop_string(const std::string &txt) {
-  // at a bare minimum, . needs to be escaped
+// from:
+// https://docs.chemaxon.com/latest/formats_chemaxon-extended-smiles-and-smarts-cxsmiles-and-cxsmarts.html#escaping
+const std::string sgroupAllowedSpecialChars = "><\"!@#$%()[]./\\?-+*^_~= ";
+const std::string atomPropAllowedSpecialChars = "><\"!@#$%()[]./\\?-+*^_~= ";
+const std::string labelAllowedSpecialChars = "><\"!@#%()[]./\\?-+*^_~=,: ";
+std::string quote_string(const std::string &txt,
+                         std::string allowedSpecialChars) {
   std::string res;
   for (auto c : txt) {
-    if (c == '.') {
-      res += "&#46;";
+    if (!allowedSpecialChars.empty() && !is_alphanumeric(c) &&
+        allowedSpecialChars.find(c) == std::string::npos) {
+      res += "&#" + std::to_string(static_cast<unsigned int>(c)) + ";";
     } else {
       res += c;
     }
+  }
+  return res;
+}
+
+std::string get_joint_ring_atoms(const ROMol &mol,
+                                 const std::vector<unsigned int> &atomOrder) {
+  std::vector<JointRingConstraint> jointRings = collectJRConstraints(mol);
+
+  std::vector<unsigned int> revOrder(mol.getNumAtoms(), atomOrder.size());
+  for (unsigned int i = 0; i < atomOrder.size(); ++i) {
+    revOrder[atomOrder[i]] = i;
+  }
+
+  std::string res;
+  for (const auto &[joint, excluded] : jointRings) {
+    std::vector<std::string> atoms;
+    const auto addAtomStrings = [&](const auto &indices,
+                                    bool excluded = false) {
+      for (auto atomIdx : indices) {
+        if (atomIdx < revOrder.size() && revOrder[atomIdx] < atomOrder.size()) {
+          atoms.push_back((excluded ? "-" : "") +
+                          std::to_string(revOrder[atomIdx]));
+        }
+      }
+    };
+    addAtomStrings(joint);
+    addAtomStrings(excluded, true);
+    if (atoms.size()) {
+      res += "jr:";
+      for (const auto &str : atoms) {
+        res += str + ",";
+      }
+    }
+  }
+  if (!res.empty()) {
+    res.pop_back();
   }
   return res;
 }
@@ -1722,7 +1888,7 @@ std::string get_sgroup_polymer_block(
     if (sg.getPropIfPresent("TYPE", typ) &&
         reverseTypemap.find(typ) != reverseTypemap.end()) {
       sg.setProp("_cxsmilesOutputIndex", sgroupOutputIndex);
-      sgroupOutputIndex++;
+      ++sgroupOutputIndex;
 
       res << "Sg:";
       std::string subtype;
@@ -1748,7 +1914,7 @@ std::string get_sgroup_polymer_block(
       res << ":";
       std::string label;
       if (sg.getPropIfPresent("LABEL", label)) {
-        res << label;
+        res << quote_string(label, sgroupAllowedSpecialChars);
       }
       res << ":";
       std::string connect;
@@ -1777,8 +1943,8 @@ std::string get_sgroup_polymer_block(
         res.seekp(-1, res.cur);
       }
       res << ":";
+      res << ",";  // only add a comma if we wrote something
     }
-    res << ",";
   }
 
   std::string resStr = res.str();
@@ -1810,7 +1976,7 @@ std::string get_sgroup_data_block(const ROMol &mol,
   for (const auto &sg : sgs) {
     if (sg.hasProp("TYPE") && sg.getProp<std::string>("TYPE") == "DAT") {
       sg.setProp("_cxsmilesOutputIndex", sgroupOutputIndex);
-      sgroupOutputIndex++;
+      ++sgroupOutputIndex;
 
       res << "SgD:";
       // we don't attempt to canonicalize the atom order because the user
@@ -1823,13 +1989,13 @@ std::string get_sgroup_data_block(const ROMol &mol,
       res << ":";
       std::string prop;
       if (sg.getPropIfPresent("FIELDNAME", prop) && !prop.empty()) {
-        res << prop;
+        res << quote_string(prop, sgroupAllowedSpecialChars);
       }
       res << ":";
       std::vector<std::string> vprop;
       if (sg.getPropIfPresent("DATAFIELDS", vprop) && !vprop.empty()) {
         for (const auto &pv : vprop) {
-          res << pv << ",";
+          res << quote_string(pv, sgroupAllowedSpecialChars) << ",";
         }
         // remove the extra ",":
         res.seekp(-1, res.cur);
@@ -1840,16 +2006,16 @@ std::string get_sgroup_data_block(const ROMol &mol,
       }
       res << ":";
       if (sg.getPropIfPresent("FIELDINFO", prop) && !prop.empty()) {
-        res << prop;
+        res << quote_string(prop, sgroupAllowedSpecialChars);
       }
       res << ":";
       if (sg.getPropIfPresent("FIELDTAG", prop) && !prop.empty()) {
-        res << prop;
+        res << quote_string(prop, sgroupAllowedSpecialChars);
       }
       res << ":";
       // FIX: do something about the coordinates
+      res << ",";  // only add a comma if we wrote something
     }
-    res << ",";
   }
 
   std::string resStr = res.str();
@@ -1873,20 +2039,22 @@ std::string get_atomlabel_block(const ROMol &mol,
     const auto atom = mol.getAtomWithIdx(idx);
     if (atom->getPropIfPresent(common_properties::_QueryAtomGenericLabel,
                                lbl)) {
-      res += quote_string(lbl + "_p");
+      res += quote_string(lbl + "_p", labelAllowedSpecialChars);
     } else if (!atom->getAtomicNum() &&
                atom->getPropIfPresent(common_properties::dummyLabel, lbl) &&
                std::find(SmilesParseOps::pseudoatoms.begin(),
                          SmilesParseOps::pseudoatoms.end(),
                          lbl) != SmilesParseOps::pseudoatoms.end()) {
-      res += quote_string(lbl + "_p");
+      res += quote_string(lbl + "_p", labelAllowedSpecialChars);
     } else if (!atom->getAtomicNum() &&
                atom->getPropIfPresent(common_properties::_fromAttachPoint,
                                       val) &&
                (val == 1 || val == 2)) {
-      res += quote_string("_AP" + std::to_string(val));
+      res += quote_string(
+          std::string(MolOps::attachmentPointLabelPrefix) + std::to_string(val),
+          labelAllowedSpecialChars);
     } else if (atom->getPropIfPresent(common_properties::atomLabel, lbl)) {
-      res += quote_string(lbl);
+      res += quote_string(lbl, labelAllowedSpecialChars);
     }
   }
   // if we didn't find anything return an empty string
@@ -1899,7 +2067,7 @@ std::string get_atomlabel_block(const ROMol &mol,
 
 std::string get_value_block(const ROMol &mol,
                             const std::vector<unsigned int> &atomOrder,
-                            const std::string &prop) {
+                            const std::string_view &prop) {
   std::string res = "";
   bool first = true;
   for (auto idx : atomOrder) {
@@ -1910,7 +2078,7 @@ std::string get_value_block(const ROMol &mol,
     }
     std::string lbl;
     if (mol.getAtomWithIdx(idx)->getPropIfPresent(prop, lbl)) {
-      res += quote_string(lbl);
+      res += quote_string(lbl, atomPropAllowedSpecialChars);
     }
   }
   return res;
@@ -1981,9 +2149,11 @@ std::string get_coords_block(const ROMol &mol,
 
 std::string get_atom_props_block(const ROMol &mol,
                                  const std::vector<unsigned int> &atomOrder) {
-  std::vector<std::string> skip = {common_properties::atomLabel,
-                                   common_properties::molFileValue,
-                                   common_properties::molParity};
+  constexpr std::array<std::string_view, 7> skip = {
+      common_properties::atomLabel,       common_properties::molFileValue,
+      common_properties::molParity,       common_properties::molAtomMapNumber,
+      common_properties::molStereoCare,   common_properties::molRxnExactChange,
+      common_properties::molInversionFlag};
   std::string res = "";
   unsigned int which = 0;
   for (auto idx : atomOrder) {
@@ -1995,7 +2165,7 @@ std::string get_atom_props_block(const ROMol &mol,
       if (std::find(skip.begin(), skip.end(), pn) == skip.end()) {
         std::string pv = atom->getProp<std::string>(pn);
         if (pn == "dummyLabel" &&
-            (isAttachmentPoint ||
+            (isAttachmentPoint || pv == "*" ||
              std::find(SmilesParseOps::pseudoatoms.begin(),
                        SmilesParseOps::pseudoatoms.end(),
                        pv) != SmilesParseOps::pseudoatoms.end())) {
@@ -2005,9 +2175,9 @@ std::string get_atom_props_block(const ROMol &mol,
         if (res.empty()) {
           res += "atomProp";
         }
-        res +=
-            boost::str(boost::format(":%d.%s.%s") % which %
-                       quote_atomprop_string(pn) % quote_atomprop_string(pv));
+        res += boost::str(boost::format(":%d.%s.%s") % which %
+                          quote_string(pn, atomPropAllowedSpecialChars) %
+                          quote_string(pv, atomPropAllowedSpecialChars));
       }
     }
     ++which;
@@ -2065,7 +2235,7 @@ std::string get_bond_config_block(
             if (!Atropisomers::getAtropisomerAtomsAndBonds(
                     bondNbr, atomAndBondVecs, mol)) {
               throw ValueErrorException("Internal error - should not occur");
-              // should not happend
+              // should not happen
             } else {
               unsigned int swaps = 0;
 
@@ -2083,9 +2253,10 @@ std::string get_bond_config_block(
 
               for (unsigned int bondAtomIndex = 0; bondAtomIndex < 2;
                    ++bondAtomIndex) {
-                if (atomAndBondVecs[bondAtomIndex].first == firstAtom)
+                if (atomAndBondVecs[bondAtomIndex].first == firstAtom) {
                   continue;  // swapped atoms on the side where the wedge bond
                              // is does NOT change the wedge bond
+                }
                 if (atomAndBondVecs[bondAtomIndex].second.size() == 2) {
                   unsigned int firstOtherAtomIdx =
                       atomAndBondVecs[bondAtomIndex]
@@ -2214,14 +2385,15 @@ std::string get_bond_config_block(
   return res;
 }
 
-std::string get_coordbonds_block(const ROMol &mol,
-                                 const std::vector<unsigned int> &atomOrder,
-                                 const std::vector<unsigned int> &bondOrder) {
+std::string get_coord_or_hydrogen_bonds_block(
+    const ROMol &mol, Bond::BondType bondType, std::string symbol,
+    const std::vector<unsigned int> &atomOrder,
+    const std::vector<unsigned int> &bondOrder) {
   std::string res = "";
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
     auto idx = bondOrder[i];
     const auto bond = mol.getBondWithIdx(idx);
-    if (bond->getBondType() != Bond::BondType::DATIVE) {
+    if (bond->getBondType() != bondType) {
       continue;
     }
     auto begAtomOrder =
@@ -2230,9 +2402,29 @@ std::string get_coordbonds_block(const ROMol &mol,
     if (!res.empty()) {
       res += ",";
     } else {
-      res = "C:";
+      res = symbol + ":";
     }
     res += boost::str(boost::format("%d.%d") % begAtomOrder % i);
+  }
+  return res;
+}
+
+std::string get_zerobonds_block(const ROMol &mol,
+                                const std::vector<unsigned int> &,
+                                const std::vector<unsigned int> &bondOrder) {
+  std::string res = "";
+  for (unsigned int i = 0; i < bondOrder.size(); ++i) {
+    auto idx = bondOrder[i];
+    const auto bond = mol.getBondWithIdx(idx);
+    if (bond->getBondType() != Bond::BondType::ZERO) {
+      continue;
+    }
+    if (!res.empty()) {
+      res += ",";
+    } else {
+      res = "Z:";
+    }
+    res += boost::str(boost::format("%d") % i);
   }
   return res;
 }
@@ -2344,12 +2536,12 @@ std::string get_linknodes_block(const ROMol &mol,
   std::stringstream res;
   res << "LN:";
   for (const auto &ln : linkNodes) {
-    unsigned int atomIdx = atomOrder[ln.bondAtoms[0].first];
+    unsigned int atomIdx = revOrder[ln.bondAtoms[0].first];
     res << atomIdx << ":" << ln.minRep << "." << ln.maxRep;
     if (mol.getAtomWithIdx(ln.bondAtoms[0].first)->getDegree() > 2) {
       // include the outer atom indices
-      res << "." << atomOrder[ln.bondAtoms[0].second] << "."
-          << atomOrder[ln.bondAtoms[1].second];
+      res << "." << revOrder[ln.bondAtoms[0].second] << "."
+          << revOrder[ln.bondAtoms[1].second];
     }
     res << ",";
   }
@@ -2499,6 +2691,10 @@ std::string getCXExtensions(const ROMol &mol, std::uint32_t flags) {
     appendToCXExtension(atomblock, res);
   }
 
+  if (flags & SmilesWrite::CXSmilesFields::CX_JOINT_RING_ATOMS) {
+    appendToCXExtension(get_joint_ring_atoms(mol, atomOrder), res);
+  }
+
   const Conformer *conf = nullptr;
   if (mol.getNumConformers() && (flags & SmilesWrite::CX_COORDS)) {
     conf = &mol.getConformer();
@@ -2528,7 +2724,19 @@ std::string getCXExtensions(const ROMol &mol, std::uint32_t flags) {
   }
 
   if (flags & SmilesWrite::CXSmilesFields::CX_COORDINATE_BONDS) {
-    const auto block = get_coordbonds_block(mol, atomOrder, bondOrder);
+    const auto block = get_coord_or_hydrogen_bonds_block(
+        mol, Bond::BondType::DATIVE, "C", atomOrder, bondOrder);
+    appendToCXExtension(block, res);
+  }
+
+  if (flags & SmilesWrite::CXSmilesFields::CX_HYDROGEN_BONDS) {
+    const auto block = get_coord_or_hydrogen_bonds_block(
+        mol, Bond::BondType::HYDROGEN, "H", atomOrder, bondOrder);
+    appendToCXExtension(block, res);
+  }
+
+  if (flags & SmilesWrite::CXSmilesFields::CX_ZERO_BONDS) {
+    const auto block = get_zerobonds_block(mol, atomOrder, bondOrder);
     appendToCXExtension(block, res);
   }
 

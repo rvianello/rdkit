@@ -21,11 +21,14 @@ ROMol *renumberAtoms(const ROMol &mol,
   unsigned int nAts = mol.getNumAtoms();
   PRECONDITION(newOrder.size() == nAts, "bad newOrder size");
 
-  std::vector<unsigned int> revOrder(nAts);
+  std::vector<unsigned int> revOrder(nAts, nAts);
   for (unsigned int nIdx = 0; nIdx < nAts; ++nIdx) {
     unsigned int oIdx = newOrder[nIdx];
-    if (oIdx > nAts) {
+    if (oIdx >= nAts) {
       throw ValueErrorException("idx value exceeds numAtoms");
+    }
+    if (revOrder[oIdx] != nAts) {
+      throw ValueErrorException("newOrder contains duplicate indices");
     }
     revOrder[oIdx] = nIdx;
   }
@@ -65,9 +68,7 @@ ROMol *renumberAtoms(const ROMol &mol,
   }
 
   // now the bonds:
-  for (ROMol::ConstBondIterator bi = mol.beginBonds(); bi != mol.endBonds();
-       ++bi) {
-    const Bond *oBond = (*bi);
+  for (const auto oBond : mol.bonds()) {
     Bond *nBond = oBond->copy();
     nBond->setBeginAtomIdx(revOrder[oBond->getBeginAtomIdx()]);
     nBond->setEndAtomIdx(revOrder[oBond->getEndAtomIdx()]);
@@ -95,14 +96,40 @@ ROMol *renumberAtoms(const ROMol &mol,
   if (oRings && oRings->isInitialized()) {
     RingInfo *nRings = res->getRingInfo();
     nRings->reset();
-    nRings->initialize();
+    nRings->initialize(oRings->getRingType());
+    VECT_INT_VECT newAtomRings;
+    VECT_INT_VECT newBondRings;
+    newAtomRings.reserve(oRings->numRings());
+    newBondRings.reserve(oRings->numRings());
     for (unsigned int i = 0; i < oRings->numRings(); ++i) {
-      const INT_VECT &oRing = oRings->atomRings()[i];
-      INT_VECT nRing(oRing.size());
+      const auto oRing = oRings->atomRings()[i];
+      newAtomRings.emplace_back(oRing.size());
       for (unsigned int j = 0; j < oRing.size(); ++j) {
-        nRing[j] = revOrder[oRing[j]];
+        newAtomRings.back()[j] = revOrder[oRing[j]];
       }
-      nRings->addRing(nRing, oRings->bondRings()[i]);
+      const auto oldBondRing = oRings->bondRings()[i];
+      newBondRings.emplace_back(oldBondRing.begin(), oldBondRing.end());
+    }
+    nRings->addRings(newAtomRings, newBondRings);
+    // the ring families were computed from the original indexing, so
+    // recompute them on the renumbered graph rather than copying;
+    // stereo perception needs them for fused/bridged systems
+    // (github #9629)
+    if (oRings->areRingFamiliesInitialized()) {
+      // recover the bond selection the original families were computed
+      // with: a dative or hydrogen bond inside a family can only be there
+      // if that bond type was included; if none is present, excluding it
+      // gives identical families
+      bool includeDativeBonds = false;
+      bool includeHydrogenBonds = false;
+      for (const auto &fam : oRings->bondRingFamilies()) {
+        for (auto bidx : fam) {
+          const auto bt = mol.getBondWithIdx(bidx)->getBondType();
+          includeDativeBonds = includeDativeBonds || isDative(bt);
+          includeHydrogenBonds = includeHydrogenBonds || bt == Bond::HYDROGEN;
+        }
+      }
+      findRingFamilies(*res, includeDativeBonds, includeHydrogenBonds);
     }
   }
 

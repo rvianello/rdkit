@@ -215,6 +215,27 @@ static void ConnectTheDots_Large(RWMol *mol, unsigned int flags) {
     unsigned int elem = atom->getAtomicNum();
     // detect multivalent Hs, which could happen with ConnectTheDots
     if (elem == 1 && atom->getDegree() > 1) {
+      // if there's an H neighbor and a non-H neighbor, remove the bond to the H
+      if (flags & ctdQUICKREMOVE_H_H_CONTACTS) {
+        Bond *bondToH = nullptr;
+        Bond *bondToNonH = nullptr;
+        for (auto bond : mol->atomBonds(atom)) {
+          if (bond->getOtherAtom(atom)->getAtomicNum() == 1) {
+            bondToH = bond;
+          } else {
+            bondToNonH = bond;
+          }
+        }
+        if (bondToH && bondToNonH) {
+          mol->removeBond(bondToH->getBeginAtomIdx(), bondToH->getEndAtomIdx());
+        }
+      }
+
+      // if we now have a degree of 1, we're done
+      if (atom->getDegree() == 1) {
+        continue;
+      }
+
       auto *atom_info = (AtomPDBResidueInfo *)(atom->getMonomerInfo());
       // cut all but shortest Bond
       RDGeom::Point3D p = conf->getAtomPos(i);
@@ -237,6 +258,7 @@ static void ConnectTheDots_Large(RWMol *mol, unsigned int flags) {
       }
       // iterate again and remove all but closest
       boost::tie(nbr, end_nbr) = mol->getAtomNeighbors(atom);
+      mol->beginBatchEdit();
       while (nbr != end_nbr) {
         if (*nbr == best_idx) {
           Bond *bond = mol->getBondBetweenAtoms(i, *nbr);
@@ -246,6 +268,7 @@ static void ConnectTheDots_Large(RWMol *mol, unsigned int flags) {
         }
         ++nbr;
       }
+      mol->commitBatchEdit();
     }
   }
   free(tmp);
@@ -513,9 +536,7 @@ static bool StandardPDBDoubleBond(RWMol *mol, Atom *beg, Atom *end) {
 }
 
 void StandardPDBResidueBondOrders(RWMol *mol) {
-  RWMol::BondIterator bondIt;
-  for (bondIt = mol->beginBonds(); bondIt != mol->endBonds(); ++bondIt) {
-    Bond *bond = *bondIt;
+  for (const auto bond : mol->bonds()) {
     if (bond->getBondType() == Bond::SINGLE) {
       Atom *beg = bond->getBeginAtom();
       Atom *end = bond->getEndAtom();

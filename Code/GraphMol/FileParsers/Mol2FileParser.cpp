@@ -74,13 +74,14 @@ void fixNitroSubstructureAndCharge(RWMol *res, unsigned int atIdx) {
   }
 }
 
-void readFormalChargesFromAttr(std::istream *inStream, RWMol *res) {
+bool readFormalChargesFromAttr(std::istream *inStream, RWMol *res) {
   PRECONDITION(inStream, "inStream not valid");
   PRECONDITION(!inStream->eof(), "inStream is at eof");
   PRECONDITION(res, "RWMol not valid");
   typedef boost::tokenizer<boost::char_separator<char>> tokenizer;
   boost::char_separator<char> sep(" \t\n");
   bool readNextAtomAttribs = true;
+  bool foundFormalCharges = false;
   unsigned int atomIdx = 0, noAtomAttr = 0;
 
   // std::streampos stPos = inStream->tellg();
@@ -121,6 +122,7 @@ void readFormalChargesFromAttr(std::istream *inStream, RWMol *res) {
           }
           // assign the charge
           res->getAtomWithIdx(atomIdx - 1)->setFormalCharge(formCharge);
+          foundFormalCharges = true;
         }
       }
     }  // endfor
@@ -134,13 +136,12 @@ void readFormalChargesFromAttr(std::istream *inStream, RWMol *res) {
       }
     }
   }
+  return foundFormalCharges;
 }
 
 void guessFormalCharges(RWMol *res) {
   // FIX: this whole thing has problems with positively charged pyridines et al.
-  for (RWMol::AtomIterator atomIt = res->beginAtoms();
-       atomIt != res->endAtoms(); ++atomIt) {
-    Atom *at = (*atomIt);
+  for (auto at : res->atoms()) {
     // assign only if no formal charge set on that atom and atom is not carbon
     // (the latter
     // might needs changing later on - let's see) and not for query atoms (dummy
@@ -676,12 +677,16 @@ Bond *ParseMol2FileBondLine(const std::string bondLine,
     throw FileParseException("Cannot process mol2 bonds.");
   }
 
+  if (idx1 == 0 || idx2 == 0) {
+    throw FileParseException("Mol2 bond index starts at 1, not 0.");
+  }
+
   // adjust the numbering
   idx1--;
   idx2--;
 
   // if either of both ends of the bond is not an atom in the mol - return NULL
-  if (!(idx1 < idxCorresp.size() || idx2 < idxCorresp.size())) {
+  if (idx1 >= idxCorresp.size() || idx2 >= idxCorresp.size()) {
     throw FileParseException("index mismatch");
   }
 
@@ -921,7 +926,15 @@ std::unique_ptr<RWMol> MolFromMol2DataStream(std::istream &inStream,
     ParseMol2BondBlock(&inStream, res.get(), nBonds, idxCorresp);
   }
 
-  if (!chargeStart) {
+  bool readFormalCharges = false;
+  if (chargeStart) {
+    inStream.seekg(chargeStart, std::ios::beg);
+    readFormalCharges = readFormalChargesFromAttr(&inStream, res.get());
+  }
+  if (!readFormalCharges) {
+    // the UNITY_ATOM_ATTR section either does not exist or did not contain
+    // any formal charges (e.g. it only holds MMFF94 partial charges), so
+    // clean up substructures and guess the charges as usual
     bool molFixed;
     if (params.cleanupSubstructures) {
       molFixed = cleanUpMol2Substructures(res.get());
@@ -936,9 +949,6 @@ std::unique_ptr<RWMol> MolFromMol2DataStream(std::istream &inStream,
     // mol2 format does not support formal charge information, hence we need to
     // guess it based on default and explicit valences
     guessFormalCharges(res.get());
-  } else {
-    inStream.seekg(chargeStart, std::ios::beg);
-    readFormalChargesFromAttr(&inStream, res.get());
   }
 
   // set chirality prior to sanitization since it happens from 3D and it's not
@@ -951,6 +961,11 @@ std::unique_ptr<RWMol> MolFromMol2DataStream(std::istream &inStream,
     MolOps::cleanUp(*res);
 
     try {
+      // when we sanitize for mol2, we skip the cleanup organometallic step
+      // since it's not really compatible with the semantics of mol2 files
+      constexpr auto sanitizeFlags =
+          MolOps::SanitizeFlags::SANITIZE_ALL ^
+          MolOps::SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS;
       if (params.removeHs) {
         // Bond stereo detection must happen before H removal, or
         // else we might be removing stereogenic H atoms in double
@@ -961,11 +976,16 @@ std::unique_ptr<RWMol> MolFromMol2DataStream(std::istream &inStream,
         // rings in bond stereo detection, and another in
         // sanitization's SSSR symmetrization).
         unsigned int failedOp = 0;
-        MolOps::sanitizeMol(*res, failedOp, MolOps::SANITIZE_CLEANUP);
+        MolOps::sanitizeMol(*res, failedOp,
+                            MolOps::SanitizeFlags::SANITIZE_CLEANUP);
         MolOps::detectBondStereochemistry(*res);
-        MolOps::removeHs(*res);
+        MolOps::RemoveHsParameters rhp;
+        bool sanitize = false;
+        MolOps::removeHs(*res, rhp, sanitize);
+        MolOps::sanitizeMol(*res, failedOp, sanitizeFlags);
       } else {
-        MolOps::sanitizeMol(*res);
+        unsigned int failedOp;
+        MolOps::sanitizeMol(*res, failedOp, sanitizeFlags);
         MolOps::detectBondStereochemistry(*res);
       }
 

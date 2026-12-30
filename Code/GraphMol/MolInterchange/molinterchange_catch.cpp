@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2021 Greg Landrum
+//  Copyright (C) 2021-2025 Greg Landrum and other RDKit contributors
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
 //  The contents are covered by the terms of the BSD license
@@ -455,6 +455,107 @@ M  END
   MolPickler::pickleMol(*mol, pickle);
   ROMol molFromPickle(pickle);
   auto json = MolInterchange::MolToJSONData(molFromPickle);
-  CHECK(json.find("-0.5347") == std::string::npos);
-  CHECK(json.find("-0.5348") != std::string::npos);
+  INFO(json);
+  CHECK(json.find("-5.3479999") != std::string::npos);
+}
+
+TEST_CASE("github #8460: MolToJSON does not handle atropisomers") {
+  SECTION("as reported") {
+    auto m = "C1CC(C)C=1c1c(CC)cccc1C |wU:4.3|"_smiles;
+    REQUIRE(m);
+    CHECK(m->getBondWithIdx(4)->getStereo() == Bond::BondStereo::STEREOATROPCW);
+    auto refSmiles = MolToCXSmiles(*m);
+    auto json = MolInterchange::MolToJSONData(*m);
+    CHECK(json.find("\"stereo\":\"atrop_cw\"") != std::string::npos);
+
+    auto nmols = MolInterchange::JSONDataToMols(json);
+    CHECK(nmols.size() == 1);
+    CHECK(nmols[0]->getBondWithIdx(4)->getStereo() ==
+          Bond::BondStereo::STEREOATROPCW);
+    CHECK(MolToCXSmiles(*nmols[0]) == refSmiles);
+  }
+  SECTION("enhanced stereo") {
+    auto m = "C1CC(C)C=1c1c(CC)cccc1C |wU:4.3,&1:4|"_smiles;
+    REQUIRE(m);
+    CHECK(m->getBondWithIdx(4)->getStereo() == Bond::BondStereo::STEREOATROPCW);
+    CHECK(m->getStereoGroups().size() == 1);
+
+    auto refSmiles = MolToCXSmiles(*m);
+    auto json = MolInterchange::MolToJSONData(*m);
+    CHECK(json.find("\"stereo\":\"atrop_cw\"") != std::string::npos);
+
+    auto nmols = MolInterchange::JSONDataToMols(json);
+    CHECK(nmols.size() == 1);
+    CHECK(nmols[0]->getBondWithIdx(4)->getStereo() ==
+          Bond::BondStereo::STEREOATROPCW);
+    CHECK(nmols[0]->getStereoGroups().size() == 1);
+
+    CHECK(MolToCXSmiles(*nmols[0]) == refSmiles);
+  }
+  SECTION("round trips") {
+    std::vector<std::string> smileses = {
+        "C1CC(C)C=1c1c(CC)cccc1C |wD:4.3|",
+        "C1CC(C)C=1c1c(CC)cccc1C |wD:4.3,&1:4|"
+        "C1CC(C)C=1c1c(CC)cccc1C |wU:4.3,o1:4|",
+        "C1CC(C)C=1c1c(CC)cccc1[C@H](F)Cl |wU:4.3,&1:4,13|"};
+    for (const auto &smi : smileses) {
+      auto m = v2::SmilesParse::MolFromSmiles(smi);
+      REQUIRE(m);
+
+      auto refSmiles = MolToCXSmiles(*m);
+      auto json = MolInterchange::MolToJSONData(*m);
+      auto nmols = MolInterchange::JSONDataToMols(json);
+      CHECK(nmols.size() == 1);
+      CHECK(MolToCXSmiles(*nmols[0]) == refSmiles);
+    }
+  }
+}
+
+TEST_CASE("JSON conformer coordinates accept numeric representations",
+          "[json-coordinate-numbers]") {
+  const auto dim = GENERATE(2, 3);
+  const auto number =
+      GENERATE(std::string("0"), std::string("-2"), std::string("1.25"),
+               std::string("1e0"), std::string("1.0"),
+               std::string("9223372036854775808"));
+  CAPTURE(dim, number);
+  auto mol = "CC"_smiles;
+  REQUIRE(mol);
+  auto json = MolInterchange::MolToJSONData(*mol);
+  const auto coords = "[" + number + "," + number +
+                      (dim == 3 ? "," + number : "") + "],[3.5,-4.5" +
+                      (dim == 3 ? ",1e-3" : "") + "]";
+  json.insert(json.find("\"atoms\":"),
+              "\"conformers\":[{\"dim\":" + std::to_string(dim) +
+                  ",\"coords\":[" + coords + "]}],");
+  const auto mols = MolInterchange::JSONDataToMols(json);
+  REQUIRE(mols.size() == 1);
+  CHECK(MolToSmiles(*mols[0]) == "CC");
+  REQUIRE(mols[0]->getNumConformers() == 1);
+  const auto &conf = mols[0]->getConformer();
+  CHECK(conf.is3D() == (dim == 3));
+  CHECK(conf.getAtomPos(0).x == std::stod(number));
+  CHECK(conf.getAtomPos(0).y == std::stod(number));
+  CHECK(conf.getAtomPos(0).z == (dim == 3 ? std::stod(number) : 0.0));
+  CHECK(conf.getAtomPos(1).x == 3.5);
+  CHECK(conf.getAtomPos(1).y == -4.5);
+  CHECK(conf.getAtomPos(1).z == (dim == 3 ? 0.001 : 0.0));
+}
+
+TEST_CASE("JSON conformer coordinates reject non-numeric values",
+          "[json-coordinate-numbers]") {
+  const auto value =
+      GENERATE(std::string("true"), std::string("false"), std::string("null"),
+               std::string("\"0\""), std::string("[]"), std::string("{}"));
+  const auto axis = GENERATE(0, 1, 2);
+  CAPTURE(value, axis);
+  auto mol = "C"_smiles;
+  REQUIRE(mol);
+  auto json = MolInterchange::MolToJSONData(*mol);
+  std::vector<std::string> xyz = {"0.0", "0.0", "0.0"};
+  xyz[axis] = value;
+  json.insert(json.find("\"atoms\":"),
+              "\"conformers\":[{\"dim\":3,\"coords\":[[" + xyz[0] + "," +
+                  xyz[1] + "," + xyz[2] + "]]}],");
+  CHECK_THROWS(MolInterchange::JSONDataToMols(json));
 }

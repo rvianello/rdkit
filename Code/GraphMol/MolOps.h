@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2001-2024 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2001-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -13,7 +13,8 @@
 
 #include <vector>
 #include <map>
-#include <list>
+#include <memory>
+#include <string_view>
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/smart_ptr.hpp>
 #include <boost/dynamic_bitset.hpp>
@@ -30,9 +31,9 @@ class RWMol;
 class Atom;
 class Bond;
 class Conformer;
-typedef std::vector<double> INVAR_VECT;
-typedef INVAR_VECT::iterator INVAR_VECT_I;
-typedef INVAR_VECT::const_iterator INVAR_VECT_CI;
+using INVAR_VECT = std::vector<double>;
+using INVAR_VECT_I = INVAR_VECT::iterator;
+using INVAR_VECT_CI = INVAR_VECT::const_iterator;
 
 //! \brief Groups a variety of molecular query and transformation operations.
 namespace MolOps {
@@ -178,17 +179,51 @@ RDKIT_GRAPHMOL_EXPORT unsigned int getMolFragsWithQuery(
     std::map<T, std::unique_ptr<ROMol>> &molFrags, bool sanitizeFrags = true,
     const std::vector<T> *whiteList = nullptr, bool negateList = false);
 
-#if 0
-    //! finds a molecule's minimum spanning tree (MST)
-    /*!
-      \param mol  the molecule of interest
-      \param mst  used to return the MST as a vector of bond indices
-    */
-    RDKIT_GRAPHMOL_EXPORT void findSpanningTree(const ROMol &mol,std::vector<int> &mst);
-#endif
-
 //! \name Dealing with hydrogens
 //{@
+
+struct RDKIT_GRAPHMOL_EXPORT AddHsParameters {
+  bool explicitOnly = false;   /**< only add explicit Hs */
+  bool addCoords = false;      /**< add coordinates for the Hs */
+  bool addResidueInfo = false; /**< add residue info to the Hs */
+  bool skipQueries =
+      false; /**< do not add Hs to query atoms or atoms with query bonds */
+};
+//! adds Hs to a molecule as explicit Atoms
+/*!
+    \param mol          the molecule to add Hs to
+    \param params       parameters controlling which Hs are added.
+    \param onlyOnAtoms   (optional) if provided, this should be a vector of
+                IDs of the atoms that will be considered for H addition.
+
+    <b>Notes:</b>
+       - it makes no sense to use the \c addCoords option if the molecule's
+   heavy atoms don't already have coordinates.
+       - the molecule is modified
+ */
+RDKIT_GRAPHMOL_EXPORT void addHs(RWMol &mol, const AddHsParameters &params,
+                                 const UINT_VECT *onlyOnAtoms = nullptr);
+
+//! adds Hs to a molecule as explicit Atoms
+/*!
+    \param mol          the molecule to add Hs to
+    \param params       parameters controlling which Hs are added.
+    \param onlyOnAtoms   (optional) if provided, this should be a vector of
+                IDs of the atoms that will be considered for H addition.
+
+    <b>Notes:</b>
+       - it makes no sense to use the \c addCoords option if the molecule's
+   heavy atoms don't already have coordinates.
+       - the caller is responsible for <tt>delete</tt>ing the pointer this
+   returns.
+ */
+inline RDKIT_GRAPHMOL_EXPORT ROMol *addHs(
+    const ROMol &mol, const AddHsParameters &params,
+    const UINT_VECT *onlyOnAtoms = nullptr) {
+  std::unique_ptr<RWMol> res{new RWMol(mol)};
+  addHs(*res, params, onlyOnAtoms);
+  return static_cast<ROMol *>(res.release());
+}
 
 //! returns a copy of a molecule with hydrogens added in as explicit Atoms
 /*!
@@ -212,25 +247,34 @@ RDKIT_GRAPHMOL_EXPORT unsigned int getMolFragsWithQuery(
        - the caller is responsible for <tt>delete</tt>ing the pointer this
    returns.
  */
-RDKIT_GRAPHMOL_EXPORT ROMol *addHs(const ROMol &mol, bool explicitOnly = false,
-                                   bool addCoords = false,
-                                   const UINT_VECT *onlyOnAtoms = nullptr,
-                                   bool addResidueInfo = false);
+inline ROMol *addHs(const ROMol &mol, bool explicitOnly = false,
+                    bool addCoords = false,
+                    const UINT_VECT *onlyOnAtoms = nullptr,
+                    bool addResidueInfo = false) {
+  AddHsParameters ps{explicitOnly, addCoords, addResidueInfo};
+  std::unique_ptr<RWMol> res{new RWMol(mol)};
+  addHs(*res, ps, onlyOnAtoms);
+  return static_cast<ROMol *>(res.release());
+}
 //! \overload
 /// modifies the molecule in place
-RDKIT_GRAPHMOL_EXPORT void addHs(RWMol &mol, bool explicitOnly = false,
-                                 bool addCoords = false,
-                                 const UINT_VECT *onlyOnAtoms = nullptr,
-                                 bool addResidueInfo = false);
+inline void addHs(RWMol &mol, bool explicitOnly = false, bool addCoords = false,
+                  const UINT_VECT *onlyOnAtoms = nullptr,
+                  bool addResidueInfo = false) {
+  AddHsParameters ps{explicitOnly, addCoords, addResidueInfo};
+  addHs(mol, ps, onlyOnAtoms);
+}
 
 //! Sets Cartesian coordinates for a terminal atom.
 //! Useful for growing an atom off a molecule with sensible
 //! coordinates based on the geometry of the neighbor.
 /*!
-    NOTE: this sets appropriate coordinates in all of the molecule's conformers.
-    \param mol       the molecule the atoms belong to
-    \param idx       index of the terminal atom whose coordinates are set
-    \param otherIdx  index of the bonded neighbor atom
+    NOTE: this sets appropriate coordinates in all of the molecule's
+   conformers.
+
+   \param mol       the molecule the atoms belong to
+   \param idx index of the terminal atom whose coordinates are set
+   \param otherIdx  index of the bonded neighbor atom
 */
 
 RDKIT_GRAPHMOL_EXPORT void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
@@ -241,11 +285,9 @@ RDKIT_GRAPHMOL_EXPORT void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
     \param mol          the molecule to remove Hs from
     \param implicitOnly if this \c true, only implicit Hs will be
    removed
-    \param updateExplicitCount  (optional) If this is \c true, when explicit Hs
-   are removed
-         from the graph, the heavy atom to which they are bound will have its
-   counter of
-         explicit Hs increased.
+    \param updateExplicitCount  (optional) If this is \c true, when explicit
+   Hs are removed from the graph, the heavy atom to which they are bound will
+   have its counter of explicit Hs increased.
     \param sanitize:  (optional) If this is \c true, the final molecule will be
    sanitized
 
@@ -264,20 +306,24 @@ RDKIT_GRAPHMOL_EXPORT void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
        - Hs that are not connected to anything else will not be removed
        - Hs that have a query defined (i.e. hasQuery() returns true) will not
          be removed
+       - Hs can't be removed from an RWMol with a batch edit in progress (see
+         RWMol::beginBatchEdit()); a ValueErrorException is thrown if this is
+         attempted. This applies to all overloads of removeHs() and
+         removeAllHs().
 
        - the caller is responsible for <tt>delete</tt>ing the pointer this
    returns.
 */
-[[deprecated("Please use the version with RemoveHsParameters")]]
-RDKIT_GRAPHMOL_EXPORT ROMol *removeHs(const ROMol &mol, bool implicitOnly,
-                                      bool updateExplicitCount = false,
-                                      bool sanitize = true);
+[[deprecated(
+    "Please use the version with RemoveHsParameters")]] RDKIT_GRAPHMOL_EXPORT ROMol *
+removeHs(const ROMol &mol, bool implicitOnly, bool updateExplicitCount = false,
+         bool sanitize = true);
 //! \overload
 /// modifies the molecule in place
-[[deprecated("Please use the version with RemoveHsParameters")]]
-RDKIT_GRAPHMOL_EXPORT void removeHs(RWMol &mol, bool implicitOnly,
-                                    bool updateExplicitCount = false,
-                                    bool sanitize = true);
+[[deprecated(
+    "Please use the version with RemoveHsParameters")]] RDKIT_GRAPHMOL_EXPORT void
+removeHs(RWMol &mol, bool implicitOnly, bool updateExplicitCount = false,
+         bool sanitize = true);
 struct RDKIT_GRAPHMOL_EXPORT RemoveHsParameters {
   bool removeDegreeZero = false;    /**< hydrogens that have no bonds */
   bool removeHigherDegrees = false; /**< hydrogens with two (or more) bonds */
@@ -286,8 +332,8 @@ struct RDKIT_GRAPHMOL_EXPORT RemoveHsParameters {
   bool removeIsotopes = false; /**< hydrogens with non-default isotopes */
   bool removeAndTrackIsotopes = false; /**< removes hydrogens with non-default
    isotopes and keeps track of the heavy atom the isotopes were attached to in
-   the private _isotopicHs atom property, so they are re-added by AddHs() as the
-   original isotopes if possible*/
+   the private _isotopicHs atom property, so they are re-added by AddHs() as
+   the original isotopes if possible*/
   bool removeDummyNeighbors =
       false; /**< hydrogens with at least one dummy-atom neighbor */
   bool removeDefiningBondStereo =
@@ -303,14 +349,15 @@ struct RDKIT_GRAPHMOL_EXPORT RemoveHsParameters {
   bool removeNonimplicit = true; /**< DEPRECATED equivalent of !implicitOnly */
   bool updateExplicitCount =
       false; /**< DEPRECATED equivalent of updateExplicitCount */
-  bool removeHydrides = true; /**< Removing Hydrides */
+  bool removeHydrides = false; /**< Removing Hydrides */
   bool removeNontetrahedralNeighbors =
       false; /**<  remove Hs which are bonded to atoms with specified
                 non-tetrahedral stereochemistry */
 };
 
 //! \overload
-/// modifies the molecule in place
+/// modifies the molecule in place. Throws a ValueErrorException if a batch
+/// edit is in progress on \c mol.
 RDKIT_GRAPHMOL_EXPORT void removeHs(
     RWMol &mol, const RemoveHsParameters &ps = RemoveHsParameters(),
     bool sanitize = true);
@@ -321,6 +368,8 @@ RDKIT_GRAPHMOL_EXPORT ROMol *removeHs(
     bool sanitize = true);
 
 //! removes all Hs from a molecule
+/// Throws a ValueErrorException if \c mol is an RWMol with a batch edit in
+/// progress.
 RDKIT_GRAPHMOL_EXPORT void removeAllHs(RWMol &mol, bool sanitize = true);
 //! \overload
 /// The caller owns the pointer this returns
@@ -368,12 +417,13 @@ RDKIT_GRAPHMOL_EXPORT void mergeQueryHs(RWMol &mol,
 
 
   \param mol the molecule to check for query Hs from
-  \return std::pair  if pair.first is true if the molecule has query hydrogens,
-  if pair.second is true, the queryHs cannot be removed my mergeQueryHs
+  \return std::pair  if pair.first is true if the molecule has query
+  hydrogens, if pair.second is true, the queryHs cannot be removed my
+  mergeQueryHs
 */
 RDKIT_GRAPHMOL_EXPORT std::pair<bool, bool> hasQueryHs(const ROMol &mol);
 
-typedef enum {
+enum AdjustQueryWhichFlags {
   ADJUST_IGNORENONE = 0x0,
   ADJUST_IGNORECHAINS = 0x1,
   ADJUST_IGNORERINGS = 0x4,
@@ -381,15 +431,15 @@ typedef enum {
   ADJUST_IGNORENONDUMMIES = 0x8,
   ADJUST_IGNOREMAPPED = 0x10,
   ADJUST_IGNOREALL = 0xFFFFFFF
-} AdjustQueryWhichFlags;
+};
 
 //! Parameters controlling the behavior of MolOps::adjustQueryProperties
 /*!
 
   Note that some of the options here are either directly contradictory or make
   no sense when combined with each other. We generally assume that client code
-  is doing something sensible and don't attempt to detect possible conflicts or
-  problems.
+  is doing something sensible and don't attempt to detect possible conflicts
+  or problems.
 
 */
 struct RDKIT_GRAPHMOL_EXPORT AdjustQueryParameters {
@@ -422,8 +472,8 @@ struct RDKIT_GRAPHMOL_EXPORT AdjustQueryParameters {
   std::uint32_t adjustRingChainFlags = ADJUST_IGNORENONE;
 
   bool useStereoCareForBonds =
-      false; /**< remove stereochemistry info from double bonds that do not have
-                the stereoCare property set */
+      false; /**< remove stereochemistry info from double bonds that do not
+                have the stereoCare property set */
 
   bool adjustConjugatedFiveRings =
       false; /**< sets bond queries in conjugated five-rings to
@@ -438,8 +488,8 @@ struct RDKIT_GRAPHMOL_EXPORT AdjustQueryParameters {
                 degree one neighbors to SINGLE|AROMATIC */
 
   bool adjustSingleBondsBetweenAromaticAtoms =
-      false; /**<  sets non-ring single bonds between two aromatic or conjugated
-                atoms to SINGLE|AROMATIC */
+      false; /**<  sets non-ring single bonds between two aromatic or
+                conjugated atoms to SINGLE|AROMATIC */
 
   //! \brief returns an AdjustQueryParameters object with all adjustments
   //! disabled
@@ -519,8 +569,8 @@ BETTER_ENUM(SanitizeFlags, unsigned int,
    This functions calls the following in sequence
      -# MolOps::cleanUp()
      -# mol.updatePropertyCache()
-     -# MolOps::symmetrizeSSSR()
      -# MolOps::Kekulize()
+     -# MolOps::symmetrizeSSSR()
      -# MolOps::assignRadicals()
      -# MolOps::setAromaticity()
      -# MolOps::setConjugation()
@@ -591,14 +641,14 @@ does not consider the outer envelope of fused rings)
 - \c AROMATICIT_MMFF94 the aromaticity model used by the MMFF94 force field
 - \c AROMATICITY_CUSTOM uses a caller-provided function
 */
-typedef enum {
+enum AromaticityModel {
   AROMATICITY_DEFAULT = 0x0,  ///< future proofing
   AROMATICITY_RDKIT = 0x1,
   AROMATICITY_SIMPLE = 0x2,
   AROMATICITY_MDL = 0x4,
   AROMATICITY_MMFF94 = 0x8,
   AROMATICITY_CUSTOM = 0xFFFFFFF  ///< use a function
-} AromaticityModel;
+};
 
 //! sets the aromaticity model for a molecule to MMFF94
 RDKIT_GRAPHMOL_EXPORT void setMMFFAromaticity(RWMol &mol);
@@ -643,7 +693,7 @@ RDKIT_GRAPHMOL_EXPORT int setAromaticity(
      - modifies nitro groups, so that the nitrogen does not have an
    unreasonable valence of 5, as follows:
          - the nitrogen gets a positive charge
-         - one of the oxygens gets a negative chage and the double bond to
+         - one of the oxygens gets a negative charge and the double bond to
    this oxygen is changed to a single bond The net result is that nitro groups
    can be counted on to be: \c "[N+](=O)[O-]"
      - modifies halogen-oxygen containing species as follows:
@@ -661,12 +711,12 @@ RDKIT_GRAPHMOL_EXPORT void cleanUp(RWMol &mol);
 //! organometallic species before valence is perceived
 /*!
 
-    \b Note that this function is experimental and may either change in behavior
-   or be replaced with something else in future releases.
+    \b Note that this function is experimental and may either change in
+   behavior or be replaced with something else in future releases.
 
     Currently this:
-     - replaces single bonds between "hypervalent" organic atoms and metals with
-       dative bonds (this is following an IUPAC recommendation:
+     - replaces single bonds between "hypervalent" organic atoms and metals
+   with dative bonds (this is following an IUPAC recommendation:
        https://iupac.qmul.ac.uk/tetrapyrrole/TP8.html)
 
    \param mol    the molecule of interest
@@ -703,6 +753,30 @@ RDKIT_GRAPHMOL_EXPORT void adjustHs(RWMol &mol);
    settings on both the Bonds and Atoms are turned to false following the
    Kekulization, otherwise they are left alone in their original state.
 
+   \param canonical  controls atom traversal order during kekulization:
+   - \c false (the default): traverses atoms in atom-index order
+     (std::iota). Fast, but the resulting Kekulé bond assignment depends on
+     the order atoms appear in the molecule.
+   - \c true: uses canonical atom ranking (Canon::rankFragmentAtoms with a
+     wedge-end heuristic) so that the Kekulé bond assignment is independent
+     of atom ordering.  Use this in output writers and any code that requires
+     a reproducible, chemistry-based Kekulé form.
+
+   \note <b>Behavioural difference from releases prior to 2026.03.1:</b>
+   Before the \c canonical parameter was added (i.e. in 2025.09.1 and
+   earlier), Kekulize traversed atoms in an order determined by the SSSR
+   ring-membership and adjacency-list iteration order — neither pure
+   atom-index order (\c canonical=false) nor rank-based order
+   (\c canonical=true).  Tests and expected outputs written against those
+   releases may differ from both new modes; \c canonical=true is the closest
+   match for output-writer use cases, while \c canonical=false gives a
+   deterministic but potentially different Kekulé form from the old default.
+
+   Note that the canonical mode only really makes sense when the molecule's
+   chemistry is sane, like after sanitization. If stereochemistry hasn't
+   been perceived, the chemistry of the molecule is inconsistent, and
+   "canonical" atom ranks are only a technical artifact.
+
    \param maxBackTracks   the maximum number of attempts at back-tracking. The
    algorithm uses a back-tracking procedure to revisit a previous setting of
    double bond if we hit a wall in the kekulization process
@@ -716,6 +790,7 @@ RDKIT_GRAPHMOL_EXPORT void adjustHs(RWMol &mol);
 
 */
 RDKIT_GRAPHMOL_EXPORT void Kekulize(RWMol &mol, bool markAtomsBonds = true,
+                                    bool canonical = true,
                                     unsigned int maxBackTracks = 100);
 //! Kekulizes the molecule if possible. If the kekulization fails the molecule
 //! will not be modified
@@ -726,6 +801,11 @@ RDKIT_GRAPHMOL_EXPORT void Kekulize(RWMol &mol, bool markAtomsBonds = true,
    \param markAtomsBonds  if this is set to true, \c isAromatic boolean
    settings on both the Bonds and Atoms are turned to false following the
    Kekulization, otherwise they are left alone in their original state.
+
+   \param canonical  controls atom traversal order; see the full description
+   on \c Kekulize() for the three-way distinction between \c canonical=false
+   (atom-index order, default), \c canonical=true (rank-based, order-
+   independent), and the pre-PR master behaviour.
 
    \param maxBackTracks   the maximum number of attempts at back-tracking. The
    algorithm uses a back-tracking procedure to revisit a previous setting of
@@ -741,6 +821,7 @@ RDKIT_GRAPHMOL_EXPORT void Kekulize(RWMol &mol, bool markAtomsBonds = true,
 */
 RDKIT_GRAPHMOL_EXPORT bool KekulizeIfPossible(RWMol &mol,
                                               bool markAtomsBonds = true,
+                                              bool canonical = true,
                                               unsigned int maxBackTracks = 100);
 
 //! flags the molecule's conjugated bonds
@@ -754,6 +835,16 @@ RDKIT_GRAPHMOL_EXPORT void setHybridization(ROMol &mol);
 //! \name Ring finding and SSSR
 //! @{
 
+constexpr auto useLegacyRingFindingEnvVar = "RDK_USE_LEGACY_RING_FINDING";
+constexpr bool useLegacyRingFindingDefaultVal =
+    false;  //!< whether or not the legacy symmetric SSSR code is used during
+            //!< sanitization
+//! \brief sets whether or not the legacy symmetric SSSR code is used
+RDKIT_GRAPHMOL_EXPORT extern void setUseLegacyRingFinding(bool val);
+//! \brief returns whether or not the legacy symmetric SSSR code is used during
+//! sanitization
+RDKIT_GRAPHMOL_EXPORT extern bool getUseLegacyRingFinding();
+
 //! finds a molecule's Smallest Set of Smallest Rings
 /*!
   Currently this implements a modified form of Figueras algorithm
@@ -763,8 +854,10 @@ RDKIT_GRAPHMOL_EXPORT void setHybridization(ROMol &mol);
   \param res used to return the vector of rings. Each entry is a vector with
       atom indices.  This information is also stored in the molecule's
       RingInfo structure, so this argument is optional (see overload)
-  \param includeDativeBonds - determines whether or not dative bonds are used in
-      the ring finding.
+  \param includeDativeBonds - determines whether or not dative bonds are used
+  in the ring finding.
+  \param includeHydrogenBonds - determines whether or not hydrogen bonds are
+  used in the ring finding.
 
   \return number of smallest rings found
 
@@ -801,11 +894,13 @@ RDKIT_GRAPHMOL_EXPORT void setHybridization(ROMol &mol);
 */
 RDKIT_GRAPHMOL_EXPORT int findSSSR(const ROMol &mol,
                                    std::vector<std::vector<int>> &res,
-                                   bool includeDativeBonds = false);
+                                   bool includeDativeBonds = false,
+                                   bool includeHydrogenBonds = false);
 //! \overload
 RDKIT_GRAPHMOL_EXPORT int findSSSR(const ROMol &mol,
                                    std::vector<std::vector<int>> *res = nullptr,
-                                   bool includeDativeBonds = false);
+                                   bool includeDativeBonds = false,
+                                   bool includeHydrogenBonds = false);
 
 //! use a DFS algorithm to identify ring bonds and atoms in a molecule
 /*!
@@ -816,11 +911,19 @@ RDKIT_GRAPHMOL_EXPORT int findSSSR(const ROMol &mol,
 */
 RDKIT_GRAPHMOL_EXPORT void fastFindRings(const ROMol &mol);
 
-RDKIT_GRAPHMOL_EXPORT void findRingFamilies(const ROMol &mol);
+RDKIT_GRAPHMOL_EXPORT void findRingFamilies(const ROMol &mol,
+                                            bool includeDativeBonds = false,
+                                            bool includeHydrogenBonds = false);
+
+enum class SymmetrizeSSSRAlgorithm {
+  DEFAULT,
+  LEGACY,
+  RDL
+};
 
 //! symmetrize the molecule's Smallest Set of Smallest Rings
 /*!
-   SSSR rings obatined from "findSSSR" can be non-unique in some case.
+   SSSR rings obtained from "findSSSR" can be non-unique in some case.
    For example, cubane has five SSSR rings, not six as one would hope.
 
    This function adds additional rings to the SSSR list if necessary
@@ -835,8 +938,14 @@ RDKIT_GRAPHMOL_EXPORT void findRingFamilies(const ROMol &mol);
   \param res used to return the vector of rings. Each entry is a vector with
       atom indices.  This information is also stored in the molecule's
       RingInfo structure, so this argument is optional (see overload)
-  \param includeDativeBonds - determines whether or not dative bonds are used in
-      the ring finding.
+  \param algorithm - determines which algorithm is used to find the rings and
+      do the symmetrization
+  \param recalcSSSR - if set, the SSSR set will be recalculated, otherwise if
+      there is an existing SSSR set, it will be used
+  \param includeDativeBonds - determines whether or not dative bonds are used
+  in the ring finding.
+  \param includeHydrogenBonds - determines whether or not hydrogen bonds are
+  used in the ring finding.
 
   \return the total number of rings = (new rings + old SSSRs)
 
@@ -844,12 +953,38 @@ RDKIT_GRAPHMOL_EXPORT void findRingFamilies(const ROMol &mol);
    - if no SSSR rings are found on the molecule - MolOps::findSSSR() is called
   first
 */
-RDKIT_GRAPHMOL_EXPORT int symmetrizeSSSR(ROMol &mol,
-                                         std::vector<std::vector<int>> &res,
-                                         bool includeDativeBonds = false);
+RDKIT_GRAPHMOL_EXPORT int symmetrizeSSSR(
+    ROMol &mol, std::vector<std::vector<int>> &res,
+    SymmetrizeSSSRAlgorithm algorithm = SymmetrizeSSSRAlgorithm::DEFAULT,
+    bool recalcSSSR = true, bool includeDativeBonds = false,
+    bool includeHydrogenBonds = false);
 //! \overload
-RDKIT_GRAPHMOL_EXPORT int symmetrizeSSSR(ROMol &mol,
-                                         bool includeDativeBonds = false);
+inline int symmetrizeSSSR(
+    ROMol &mol,
+    SymmetrizeSSSRAlgorithm algorithm = SymmetrizeSSSRAlgorithm::DEFAULT,
+    bool recalcSSSR = true, bool includeDativeBonds = false,
+    bool includeHydrogenBonds = false) {
+  std::vector<std::vector<int>> res;
+  return symmetrizeSSSR(mol, res, algorithm, recalcSSSR, includeDativeBonds,
+                        includeHydrogenBonds);
+}
+
+//! \overload
+inline int symmetrizeSSSR(ROMol &mol, std::vector<std::vector<int>> &res,
+                          bool includeDativeBonds,
+                          bool includeHydrogenBonds = false) {
+  bool recalcSSSR = true;
+  return symmetrizeSSSR(mol, res, SymmetrizeSSSRAlgorithm::DEFAULT, recalcSSSR,
+                        includeDativeBonds, includeHydrogenBonds);
+}
+//! \overload
+inline int symmetrizeSSSR(ROMol &mol, bool includeDativeBonds,
+                          bool includeHydrogenBonds = false) {
+  std::vector<std::vector<int>> res;
+  bool recalcSSSR = true;
+  return symmetrizeSSSR(mol, res, SymmetrizeSSSRAlgorithm::DEFAULT, recalcSSSR,
+                        includeDativeBonds, includeHydrogenBonds);
+}
 
 //! @}
 
@@ -872,6 +1007,8 @@ RDKIT_GRAPHMOL_EXPORT int symmetrizeSSSR(ROMol &mol,
     - The result of this is cached in the molecule's local property
   dictionary, which will handle deallocation. The caller should <b>not</b> \c
   delete this pointer.
+    - Each combination of \c useBO, \c emptyVal, and \c bondsToUse is cached
+  separately.
 
 */
 RDKIT_GRAPHMOL_EXPORT double *getAdjacencyMatrix(
@@ -1012,7 +1149,8 @@ class Hybridizations {
   std::vector<int> d_hybridizations;
 };
 
-//! removes bogus chirality markers (e.g. tetrahedral flags on non-sp3 centers):
+//! removes bogus chirality markers (e.g. tetrahedral flags on non-sp3
+//! centers):
 RDKIT_GRAPHMOL_EXPORT void cleanupChirality(RWMol &mol);
 
 //! removes bogus atropisomeric markers (e.g. those without sp2 begin and end
@@ -1054,8 +1192,7 @@ RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFrom3D(
 RDKIT_GRAPHMOL_EXPORT void assignStereochemistryFrom3D(
     ROMol &mol, int confId = -1, bool replaceExistingTags = true);
 
-//! \brief Use bond directions to assign ChiralTypes to a molecule's atoms and
-//! stereo flags to its bonds
+//! \brief Use bond directions to assign ChiralTypes to a molecule's atoms
 /*!
 
   \param mol                  the molecule of interest
@@ -1143,7 +1280,7 @@ RDKIT_GRAPHMOL_EXPORT void removeStereochemistry(ROMol &mol);
 
   This function is useful in the following situations:
     - when parsing a mol file; for the bonds marked here, coordinate
-      information on the neighbors can be used to indentify cis or trans
+      information on the neighbors can be used to identify cis or trans
   states
     - when writing a mol file; bonds that can be cis/trans but not marked as
       either need to be specially marked in the mol file
@@ -1169,7 +1306,7 @@ RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFromMolParity(
 
 //! returns the number of atoms which have a particular property set
 RDKIT_GRAPHMOL_EXPORT unsigned getNumAtomsWithDistinctProperty(
-    const ROMol &mol, std::string prop);
+    const ROMol &mol, const std::string_view &prop);
 
 //! returns whether or not a molecule needs to have Hs added to it.
 RDKIT_GRAPHMOL_EXPORT bool needsHs(const ROMol &mol);
@@ -1183,8 +1320,8 @@ RDKIT_GRAPHMOL_EXPORT bool needsHs(const ROMol &mol);
  * ferrocene) is to use a dummy atom with a dative bond to the iron atom with
  * the bond labelled with the atoms involved in the organic end of the bond.
  * Another way is to have explicit dative bonds from the atoms of the haptic
- * group to the metal atom.  This function converts the former representation to
- * the latter.
+ * group to the metal atom.  This function converts the former representation
+ * to the latter.
  */
 RDKIT_GRAPHMOL_EXPORT ROMol *hapticBondsToDative(const ROMol &mol);
 
@@ -1197,10 +1334,10 @@ RDKIT_GRAPHMOL_EXPORT void hapticBondsToDative(RWMol &mol);
  * @param mol the molecule of interest
  *
  * Does the reverse of hapticBondsToDative.  If there are multiple contiguous
- * atoms attached by dative bonds to an atom (probably a metal atom), the dative
- * bonds will be replaced by a dummy atom in their centre attached to the
- * (metal) atom by a dative bond, which is labelled with ENDPTS of the atoms
- * that had the original dative bonds.
+ * atoms attached by dative bonds to an atom (probably a metal atom), the
+ * dative bonds will be replaced by a dummy atom in their centre attached to
+ * the (metal) atom by a dative bond, which is labelled with ENDPTS of the
+ * atoms that had the original dative bonds.
  */
 RDKIT_GRAPHMOL_EXPORT ROMol *dativeBondsToHaptic(const ROMol &mol);
 
@@ -1237,8 +1374,8 @@ RDKIT_GRAPHMOL_EXPORT double getExactMolWt(const ROMol &mol,
   \param separateIsotopes  if true, isotopes will show up separately in the
      formula. So C[13CH2]O will give the formula: C[13C]H6O
   \param abbreviateHIsotopes  if true, 2H and 3H will be represented as
-     D and T instead of [2H] and [3H]. This only applies if \c separateIsotopes
-     is true
+     D and T instead of [2H] and [3H]. This only applies if \c
+  separateIsotopes is true
 
   \return the formula as a string
 */
@@ -1251,7 +1388,7 @@ namespace details {
 RDKIT_GRAPHMOL_EXPORT void KekulizeFragment(
     RWMol &mol, const boost::dynamic_bitset<> &atomsToUse,
     boost::dynamic_bitset<> bondsToUse, bool markAtomsBonds = true,
-    unsigned int maxBackTracks = 100);
+    bool canonical = true, unsigned int maxBackTracks = 100);
 
 // If the bond is dative, and it has a common_properties::MolFileBondEndPts
 // prop, returns a vector of the indices of the atoms mentioned in the prop.
@@ -1279,7 +1416,8 @@ RDKIT_GRAPHMOL_EXPORT void expandAttachmentPoints(RWMol &mol,
  *
  * @param mol the molecule of interest
  * @param markedOnly if true, only dummy atoms with the _fromAttachPoint
- *    property will be collapsed
+ *    property or a valid _AP<n> atom label will be collapsed. The numeric
+ *    suffix of an atom label is an identifier, not an MDL ATTCHPT position.
  *
  * In order for a dummy atom to be considered for collapsing it must have:
  * - degree 1 with a single or unspecified bond
@@ -1290,14 +1428,42 @@ RDKIT_GRAPHMOL_EXPORT void expandAttachmentPoints(RWMol &mol,
 RDKIT_GRAPHMOL_EXPORT void collapseAttachmentPoints(RWMol &mol,
                                                     bool markedOnly = true);
 
+//! prefix used for numbered explicit attachment-point atom labels
+inline constexpr std::string_view attachmentPointLabelPrefix = "_AP";
+
+//! returns the positive integer from a valid _AP<n> attachment-point label
+/*!
+ * The atom must be a degree-one dummy atom whose atomLabel consists of
+ * attachmentPointLabelPrefix followed by a positive decimal integer. Returns
+ * 0 if the atom does not have a valid numbered attachment-point label.
+ *
+ * This number is a label identifier, not an MDL ATTCHPT position.
+ *
+ * @param atom the atom to inspect
+ */
+RDKIT_GRAPHMOL_EXPORT unsigned int getAttachmentPointLabelNumber(
+    const Atom *atom);
+
+//! returns whether an atom is a marked explicit attachment point
+/*!
+ * A marked explicit attachment point is a degree-one dummy atom with the
+ * _fromAttachPoint property or a valid _AP<n> atom label, where n is a
+ * positive decimal integer. This checks attachment-point identity only; it
+ * does not check whether the atom can currently be collapsed. In particular,
+ * an attachment point connected by a wedged bond is still considered marked.
+ *
+ * @param atom the atom to inspect
+ */
+RDKIT_GRAPHMOL_EXPORT bool isMarkedAttachmentPoint(const Atom *atom);
+
 namespace details {
 //! attachment points encoded as attachPt properties are added to the graph as
 /// dummy atoms
 /*!
  *
  * @param mol the molecule of interest
- * @param atomIdx the index of the atom to which the attachment point should be
- *       added
+ * @param atomIdx the index of the atom to which the attachment point should
+ * be added
  * @param val the attachment point value. Should be 1 or 2
  * @param addAsQueries if true, the dummy atoms will be added as null queries
  *       (i.e. they will match any atom in a substructure search)
@@ -1309,12 +1475,11 @@ RDKIT_GRAPHMOL_EXPORT unsigned int addExplicitAttachmentPoint(
     RWMol &mol, unsigned int atomIdx, unsigned int val, bool addAsQuery = true,
     bool addCoords = true);
 
-//! returns whether or not an atom is an attachment point
+//! returns whether an atom is eligible to be collapsed as an attachment point
 /*!
  *
- * @param mol the molecule of interest
- * @param markedOnly if true, only dummy atoms with the _fromAttachPoint
- *    property will be collapsed
+ * @param atom the atom to inspect
+ * @param markedOnly if true, only marked attachment points will be collapsed
  *
  * In order for a dummy atom to be considered for collapsing it must have:
  * - degree 1 with a single or unspecified bond
@@ -1324,6 +1489,17 @@ RDKIT_GRAPHMOL_EXPORT unsigned int addExplicitAttachmentPoint(
  */
 RDKIT_GRAPHMOL_EXPORT bool isAttachmentPoint(const Atom *atom,
                                              bool markedOnly = true);
+
+//! comparator for rings based on size and lexicographical order
+/*!
+ * Rings are compared first by size, then lexicographically by their atom
+ * indices.
+ *
+ * @param v1 the first ring
+ * @param v2 the second ring
+ */
+RDKIT_GRAPHMOL_EXPORT bool ringComparer(const std::vector<int> &v1,
+                                        const std::vector<int> &v2);
 
 }  // namespace details
 

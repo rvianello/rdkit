@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2007-2017 Greg Landrum
+//  Copyright (C) 2007-2025 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -9,7 +9,9 @@
 //
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
+#define PY_ARRAY_UNIQUE_SYMBOL rdmoldescriptors_array_API
 #include <RDBoost/Wrap.h>
+#include <RDBoost/import_array.h>
 #include <GraphMol/Atom.h>
 #include <GraphMol/GraphMol.h>
 
@@ -20,6 +22,7 @@
 #include <GraphMol/Descriptors/MolDescriptors.h>
 #include <GraphMol/Descriptors/AtomFeat.h>
 #include <GraphMol/Descriptors/OxidationNumbers.h>
+#include <GraphMol/Descriptors/SAScore.h>
 #include <GraphMol/Fingerprints/AtomPairs.h>
 #include <GraphMol/Fingerprints/MorganFingerprints.h>
 #include <GraphMol/Fingerprints/MACCS.h>
@@ -36,6 +39,8 @@
 #include <GraphMol/Descriptors/MolDescriptors3D.h>
 #endif
 
+#include <algorithm>
+#include <memory>
 #include <vector>
 
 namespace python = boost::python;
@@ -68,9 +73,9 @@ python::list computeCrippenContribs(
     python::list atomTypeLabels = python::list()) {
   std::vector<unsigned int> *tAtomTypes = nullptr;
   std::vector<std::string> *tAtomTypeLabels = nullptr;
-  if (python::extract<unsigned int>(atomTypes.attr("__len__")()) != 0) {
-    if (python::extract<unsigned int>(atomTypes.attr("__len__")()) !=
-        mol.getNumAtoms()) {
+  unsigned int numAtomTypes = python::len(atomTypes);
+  if (numAtomTypes != 0) {
+    if (numAtomTypes != mol.getNumAtoms()) {
       throw_value_error(
           "if atomTypes vector is provided, it must be as long as the number "
           "of atoms");
@@ -78,9 +83,9 @@ python::list computeCrippenContribs(
       tAtomTypes = new std::vector<unsigned int>(mol.getNumAtoms(), 0);
     }
   }
-  if (python::extract<unsigned int>(atomTypeLabels.attr("__len__")()) != 0) {
-    if (python::extract<unsigned int>(atomTypeLabels.attr("__len__")()) !=
-        mol.getNumAtoms()) {
+  unsigned int numAtomTypeLabels = python::len(atomTypeLabels);
+  if (numAtomTypeLabels != 0) {
+    if (numAtomTypeLabels != mol.getNumAtoms()) {
       throw_value_error(
           "if atomTypeLabels vector is provided, it must be as long as the "
           "number of atoms");
@@ -332,12 +337,11 @@ namespace {
 double kappaHelper(double (*fn)(const RDKit::ROMol &, std::vector<double> *),
                    const RDKit::ROMol &mol, python::object atomContribs) {
   std::vector<double> *lContribs = nullptr;
-  if (atomContribs != python::object()) {
+  if (!atomContribs.is_none()) {
     // make sure the optional argument actually was a list
     python::list typecheck = python::extract<python::list>(atomContribs);
 
-    if (python::extract<unsigned int>(typecheck.attr("__len__")()) !=
-        mol.getNumAtoms()) {
+    if (python::len(typecheck) != mol.getNumAtoms()) {
       throw_value_error("length of atomContribs list != number of atoms");
     }
 
@@ -367,8 +371,7 @@ MorganFingerprintHelper(const RDKit::ROMol &mol, unsigned int radius, int nBits,
   RDLog::deprecationWarning("please use MorganGenerator");
   std::vector<boost::uint32_t> *invars = nullptr;
   if (invariants) {
-    unsigned int nInvar =
-        python::extract<unsigned int>(invariants.attr("__len__")());
+    unsigned int nInvar = python::len(invariants);
     if (nInvar) {
       if (nInvar != mol.getNumAtoms()) {
         throw_value_error("length of invariant vector != number of atoms");
@@ -384,8 +387,7 @@ MorganFingerprintHelper(const RDKit::ROMol &mol, unsigned int radius, int nBits,
   }
   std::vector<std::uint32_t> *froms = nullptr;
   if (fromAtoms) {
-    unsigned int nFrom =
-        python::extract<unsigned int>(fromAtoms.attr("__len__")());
+    unsigned int nFrom = python::len(fromAtoms);
     if (nFrom) {
       froms = new std::vector<std::uint32_t>();
       for (unsigned int i = 0; i < nFrom; ++i) {
@@ -394,7 +396,7 @@ MorganFingerprintHelper(const RDKit::ROMol &mol, unsigned int radius, int nBits,
     }
   }
   RDKit::MorganFingerprints::BitInfoMap *bitInfoMap = nullptr;
-  if (bitInfo != python::object()) {
+  if (!bitInfo.is_none()) {
     // make sure the optional argument actually was a dictionary
     python::dict typecheck = python::extract<python::dict>(bitInfo);
     bitInfoMap = new RDKit::MorganFingerprints::BitInfoMap();
@@ -510,8 +512,7 @@ GetMorganFingerprintBV(const RDKit::ROMol &mol, unsigned int radius,
   RDLog::deprecationWarning("please use MorganGenerator");
   std::vector<boost::uint32_t> *invars = nullptr;
   if (invariants) {
-    unsigned int nInvar =
-        python::extract<unsigned int>(invariants.attr("__len__")());
+    unsigned int nInvar = python::len(invariants);
     if (nInvar) {
       if (nInvar != mol.getNumAtoms()) {
         throw_value_error("length of invariant vector != number of atoms");
@@ -529,7 +530,7 @@ GetMorganFingerprintBV(const RDKit::ROMol &mol, unsigned int radius,
   std::unique_ptr<std::vector<std::uint32_t>> froms =
       pythonObjectToVect(fromAtoms, mol.getNumAtoms());
   RDKit::MorganFingerprints::BitInfoMap *bitInfoMap = nullptr;
-  if (bitInfo != python::object()) {
+  if (!bitInfo.is_none()) {
     // make sure the optional argument actually was a dictionary
     python::dict typecheck = python::extract<python::dict>(bitInfo);
     bitInfoMap = new RDKit::MorganFingerprints::BitInfoMap();
@@ -606,8 +607,7 @@ python::list GetUSR(const RDKit::ROMol &mol, int confId) {
 }
 
 python::list GetUSRDistributions(python::object coords, python::object points) {
-  unsigned int numCoords =
-      python::extract<unsigned int>(coords.attr("__len__")());
+  unsigned int numCoords = python::len(coords);
   if (numCoords == 0) {
     throw_value_error("no coordinates");
   }
@@ -620,7 +620,7 @@ python::list GetUSRDistributions(python::object coords, python::object points) {
   std::vector<RDGeom::Point3D> pts(4);
   std::vector<std::vector<double>> distances(4);
   RDKit::Descriptors::calcUSRDistributions(c, distances, pts);
-  if (points != python::object()) {
+  if (!points.is_none()) {
     // make sure the optional argument actually was a list
     python::list tmpPts = python::extract<python::list>(points);
     for (const auto &p : pts) {
@@ -644,9 +644,8 @@ python::list GetUSRDistributions(python::object coords, python::object points) {
 
 python::list GetUSRDistributionsFromPoints(python::object coords,
                                            python::object points) {
-  unsigned int numCoords =
-      python::extract<unsigned int>(coords.attr("__len__")());
-  unsigned int numPts = python::extract<unsigned int>(points.attr("__len__")());
+  unsigned int numCoords = python::len(coords);
+  unsigned int numPts = python::len(points);
   if (numCoords == 0) {
     throw_value_error("no coordinates");
   }
@@ -676,15 +675,13 @@ python::list GetUSRDistributionsFromPoints(python::object coords,
 }
 
 python::list GetUSRFromDistributions(python::object distances) {
-  unsigned int numDist =
-      python::extract<unsigned int>(distances.attr("__len__")());
+  unsigned int numDist = python::len(distances);
   if (numDist == 0) {
     throw_value_error("no distances");
   }
   std::vector<std::vector<double>> dist(numDist);
   for (unsigned int i = 0; i < numDist; ++i) {
-    unsigned int numPts =
-        python::extract<unsigned int>(distances[i].attr("__len__")());
+    unsigned int numPts = python::len(distances[i]);
     if (numPts == 0) {
       throw_value_error("distances missing");
     }
@@ -705,15 +702,12 @@ python::list GetUSRFromDistributions(python::object distances) {
 
 double GetUSRScore(python::object descriptor1, python::object descriptor2,
                    python::object weights) {
-  unsigned int numElements =
-      python::extract<unsigned int>(descriptor1.attr("__len__")());
-  if (numElements !=
-      python::extract<unsigned int>(descriptor2.attr("__len__")())) {
+  unsigned int numElements = python::len(descriptor1);
+  if (numElements != python::len(descriptor2)) {
     throw_value_error("descriptors must have the same length");
   }
   unsigned int numWeights = numElements / 12;
-  unsigned int numPyWeights =
-      python::extract<unsigned int>(weights.attr("__len__")());
+  unsigned int numPyWeights = python::len(weights);
   std::vector<double> w(numWeights, 1.0);  // default weights: all to 1.0
   if ((numPyWeights > 0) && (numPyWeights != numWeights)) {
     throw_value_error("number of weights is not correct");
@@ -744,18 +738,16 @@ python::list GetUSRCAT(const RDKit::ROMol &mol, python::object atomSelections,
   // check if there is an atom selection provided
   std::vector<std::vector<unsigned int>> atomIds;
   unsigned int sizeDescriptor = 60;
-  if (atomSelections != python::object()) {
+  if (!atomSelections.is_none()) {
     // make sure the optional argument actually was a list
     python::list typecheck = python::extract<python::list>(atomSelections);
-    unsigned int numSel =
-        python::extract<unsigned int>(atomSelections.attr("__len__")());
+    unsigned int numSel = python::len(atomSelections);
     if (numSel == 0) {
       throw_value_error("empty atom selections");
     }
     atomIds.resize(numSel);
     for (unsigned int i = 0; i < numSel; ++i) {
-      unsigned int numPts =
-          python::extract<unsigned int>(atomSelections[i].attr("__len__")());
+      unsigned int numPts = python::len(atomSelections[i]);
       std::vector<unsigned int> tmpIds(numPts);
       for (unsigned int j = 0; j < numPts; ++j) {
         tmpIds[j] = python::extract<unsigned int>(atomSelections[i][j]) - 1;
@@ -777,7 +769,7 @@ python::list CalcSlogPVSA(const RDKit::ROMol &mol, python::object bins,
                           bool force) {
   std::vector<double> *lbins = nullptr;
   if (bins) {
-    unsigned int nBins = python::extract<unsigned int>(bins.attr("__len__")());
+    unsigned int nBins = python::len(bins);
     if (nBins) {
       lbins = new std::vector<double>(nBins, 0.0);
       for (unsigned int i = 0; i < nBins; ++i) {
@@ -798,7 +790,7 @@ python::list CalcSMRVSA(const RDKit::ROMol &mol, python::object bins,
                         bool force) {
   std::vector<double> *lbins = nullptr;
   if (bins) {
-    unsigned int nBins = python::extract<unsigned int>(bins.attr("__len__")());
+    unsigned int nBins = python::len(bins);
     if (nBins) {
       lbins = new std::vector<double>(nBins, 0.0);
       for (unsigned int i = 0; i < nBins; ++i) {
@@ -819,7 +811,7 @@ python::list CalcPEOEVSA(const RDKit::ROMol &mol, python::object bins,
                          bool force) {
   std::vector<double> *lbins = nullptr;
   if (bins) {
-    unsigned int nBins = python::extract<unsigned int>(bins.attr("__len__")());
+    unsigned int nBins = python::len(bins);
     if (nBins) {
       lbins = new std::vector<double>(nBins, 0.0);
       for (unsigned int i = 0; i < nBins; ++i) {
@@ -839,7 +831,7 @@ python::list CalcPEOEVSA(const RDKit::ROMol &mol, python::object bins,
 python::list CalcCustomPropVSA(const RDKit::ROMol &mol,
                                const std::string customPropName,
                                python::object bins, bool force) {
-  unsigned int nBins = python::extract<unsigned int>(bins.attr("__len__")());
+  unsigned int nBins = python::len(bins);
   std::vector<double> lbins = std::vector<double>(nBins, 0.0);
   for (unsigned int i = 0; i < nBins; ++i) {
     lbins[i] = python::extract<double>(bins[i]);
@@ -868,8 +860,8 @@ python::list CalcMQNs(const RDKit::ROMol &mol, bool force) {
 unsigned int numSpiroAtoms(const RDKit::ROMol &mol, python::object pyatoms) {
   std::vector<unsigned int> ats;
   unsigned int res = RDKit::Descriptors::calcNumSpiroAtoms(
-      mol, pyatoms != python::object() ? &ats : nullptr);
-  if (pyatoms != python::object()) {
+      mol, !pyatoms.is_none() ? &ats : nullptr);
+  if (!pyatoms.is_none()) {
     python::list pyres = python::extract<python::list>(pyatoms);
     for (const auto d : ats) {
       pyres.append(d);
@@ -881,8 +873,8 @@ unsigned int numBridgeheadAtoms(const RDKit::ROMol &mol,
                                 python::object pyatoms) {
   std::vector<unsigned int> ats;
   unsigned int res = RDKit::Descriptors::calcNumBridgeheadAtoms(
-      mol, pyatoms != python::object() ? &ats : nullptr);
-  if (pyatoms != python::object()) {
+      mol, !pyatoms.is_none() ? &ats : nullptr);
+  if (!pyatoms.is_none()) {
     python::list pyres = python::extract<python::list>(pyatoms);
     for (const auto d : ats) {
       pyres.append(d);
@@ -901,9 +893,25 @@ struct PythonPropertyFunctor : public RDKit::Descriptors::PropertyFunctor {
       : PropertyFunctor(name, version), self(self) {}
 
   double operator()(const RDKit::ROMol &mol) const override {
+    // make sure we hold the GIL, in case we're called from a C++ thread
+    PyGILStateHolder h;
     return python::call_method<double>(self, "__call__", boost::ref(mol));
   }
+
+  // exceptions from Python callbacks must reach the caller
+  RDKit::Descriptors::PropertyFailureMode failureMode() const override {
+    return RDKit::Descriptors::PropertyFailureMode::THROW;
+  }
 };
+
+// The Python callbacks need the GIL and their exceptions must be restored on
+// the calling thread, so batches containing them are not run on workers
+bool hasPythonProperties(const RDKit::Descriptors::Properties &props) {
+  const auto &functors = props.getProperties();
+  return std::any_of(functors.begin(), functors.end(), [](const auto &f) {
+    return dynamic_cast<const PythonPropertyFunctor *>(f.get()) != nullptr;
+  });
+}
 
 int registerPropertyHelper(python::object o) {
   // We increase the refcount to make sure the original Python object
@@ -917,9 +925,279 @@ int registerPropertyHelper(python::object o) {
   return RDKit::Descriptors::Properties::registerProperty(ptr());
 }
 
+PyObject *computePropertiesForMolsHelper(
+    const RDKit::Descriptors::Properties &self, python::object pymols,
+    int numThreads) {
+  // Iterate with the iterator protocol. boost::python::stl_input_iterator
+  // would require __iter__, which rejects valid __getitem__-only sequences.
+  // A null iterator means the input is not iterable: the TypeError set by
+  // PyObject_GetIter is what gets raised.
+  python::handle<> iter(python::allow_null(PyObject_GetIter(pymols.ptr())));
+  if (!iter) {
+    python::throw_error_already_set();
+  }
+  // keep references to the python objects so that the molecules stay alive
+  // while we work without the GIL
+  std::vector<python::object> keepAlive;
+  std::vector<const RDKit::ROMol *> mols;
+  while (true) {
+    python::handle<> itemHandle(python::allow_null(PyIter_Next(iter.get())));
+    if (!itemHandle) {
+      if (PyErr_Occurred()) {
+        python::throw_error_already_set();
+      }
+      break;
+    }
+    python::object obj(itemHandle);
+    if (obj.is_none()) {
+      mols.push_back(nullptr);
+    } else {
+      mols.push_back(python::extract<const RDKit::ROMol *>(obj)());
+    }
+    keepAlive.push_back(obj);
+  }
+
+  std::vector<std::vector<double>> rows;
+  if (hasPythonProperties(self)) {
+    // Python callbacks need the GIL, so there's no benefit to threading
+    rows = self.computePropertiesForMols(mols, 1);
+  } else {
+    NOGIL gil;
+    rows = self.computePropertiesForMols(mols, numThreads);
+  }
+
+  npy_intp dims[2] = {static_cast<npy_intp>(mols.size()),
+                      static_cast<npy_intp>(self.getPropertyNames().size())};
+  auto *arr =
+      reinterpret_cast<PyArrayObject *>(PyArray_SimpleNew(2, dims, NPY_DOUBLE));
+  if (!arr) {
+    python::throw_error_already_set();
+  }
+  auto *data = static_cast<double *>(PyArray_DATA(arr));
+  for (const auto &row : rows) {
+    data = std::copy(row.begin(), row.end(), data);
+  }
+  return PyArray_Return(arr);
+}
+
+boost::shared_ptr<RDKit::Descriptors::DoubleCubicLatticeVolume>
+getDoubleCubicLatticeVolume(const RDKit::ROMol &mol, const python::list &radii,
+                            bool isProtein = false, bool includeLigand = true,
+                            double probeRadius = 1.4, int confId = -1) {
+  std::vector<double> radiiAsVector;
+  radiiAsVector.reserve(mol.getNumAtoms());
+  pythonObjectToVect<double>(radii, radiiAsVector);
+
+  return boost::make_shared<RDKit::Descriptors::DoubleCubicLatticeVolume>(
+      mol, std::move(radiiAsVector), isProtein, includeLigand, probeRadius,
+      confId);
+}
+
+double getPartialSurfaceAreaHelper(
+    RDKit::Descriptors::DoubleCubicLatticeVolume &self,
+    const python::object &atomIdxs) {
+  unsigned int numAtoms = self.mol.getNumAtoms();
+  auto atoms = pythonObjectToDynBitset(atomIdxs, numAtoms);
+
+  if (atoms.empty()) {
+    throw_value_error("No atom indices supplied for Partial Surface Area");
+  }
+
+  return self.getPartialSurfaceArea(atoms);
+}
+
+double getPartialVolumeHelper(
+    RDKit::Descriptors::DoubleCubicLatticeVolume &self,
+    const python::object &atomIdxs) {
+  unsigned int numAtoms = self.mol.getNumAtoms();
+  auto atoms = pythonObjectToDynBitset(atomIdxs, numAtoms);
+  if (atoms.empty()) {
+    throw_value_error("No atom indices supplied for Partial Surface Area");
+  }
+
+  return self.getPartialVolume(atoms);
+}
+
+python::dict getSurfacePointsHelper(
+    RDKit::Descriptors::DoubleCubicLatticeVolume &self, bool allPoints) {
+  const std::map<unsigned int, std::vector<RDGeom::Point3D>> &points =
+      self.getSurfacePoints(allPoints);
+  python::dict surfacePoints;
+
+  for (const auto &it : points) {
+    python::list points3D;
+    for (const auto &p : it.second) {
+      points3D.append(p);
+    }
+    surfacePoints[it.first] = points3D;
+  }
+  return surfacePoints;
+}
+
+python::list doubleVectToList(const std::vector<double> &vals) {
+  python::list res;
+  for (auto v : vals) {
+    res.append(v);
+  }
+  return res;
+}
+
+std::unique_ptr<std::vector<double>> pyObjectToBins(python::object bins) {
+  if (bins.is_none()) {
+    return nullptr;
+  }
+  auto res = std::make_unique<std::vector<double>>();
+  pythonObjectToVect<double>(bins, *res);
+  return res;
+}
+
+python::list CalcEStateIndicesHelper(const RDKit::ROMol &mol) {
+  return doubleVectToList(RDKit::Descriptors::calcEStateIndices(mol));
+}
+
+python::list CalcEState_VSAHelper(const RDKit::ROMol &mol,
+                                  python::object bins) {
+  auto lbins = pyObjectToBins(bins);
+  return doubleVectToList(RDKit::Descriptors::calcEState_VSA(mol, lbins.get()));
+}
+
+python::list CalcVSA_EStateHelper(const RDKit::ROMol &mol,
+                                  python::object bins) {
+  auto lbins = pyObjectToBins(bins);
+  return doubleVectToList(RDKit::Descriptors::calcVSA_EState(mol, lbins.get()));
+}
+
+python::tuple GetFragmentDescriptorNamesHelper() {
+  python::list res;
+  for (const auto &name : RDKit::Descriptors::getFragmentDescriptorNames()) {
+    res.append(name);
+  }
+  return python::tuple(res);
+}
+
+python::tuple GetFragmentDescriptorSmartsHelper() {
+  python::list res;
+  for (const auto &sma : RDKit::Descriptors::getFragmentDescriptorSmarts()) {
+    res.append(sma);
+  }
+  return python::tuple(res);
+}
+
+python::tuple GetFragmentDescriptorDescriptionsHelper() {
+  python::list res;
+  for (const auto &descr :
+       RDKit::Descriptors::getFragmentDescriptorDescriptions()) {
+    res.append(descr);
+  }
+  return python::tuple(res);
+}
+
+unsigned int CalcFragmentDescriptorHelper(const RDKit::ROMol &mol,
+                                          const std::string &name,
+                                          bool countUnique) {
+  return RDKit::Descriptors::calcFragmentDescriptor(mol, name, countUnique);
+}
+
+python::list CalcFragmentDescriptorsHelper(const RDKit::ROMol &mol,
+                                            bool countUnique) {
+  python::list res;
+  for (auto v : RDKit::Descriptors::calcFragmentDescriptors(mol, countUnique)) {
+    res.append(v);
+  }
+  return res;
+}
+
+// converts an optional python distance matrix (anything numpy can turn into
+// a 2D array of doubles) to a row-major vector. Returns false for None.
+bool pyObjectToDistMat(const RDKit::ROMol &mol, python::object dMat,
+                       std::vector<double> &res) {
+  if (dMat.is_none()) {
+    return false;
+  }
+  PyObject *arr = PyArray_FROMANY(dMat.ptr(), NPY_DOUBLE, 2, 2,
+                                  NPY_ARRAY_IN_ARRAY | NPY_ARRAY_FORCECAST);
+  if (!arr) {
+    python::throw_error_already_set();
+  }
+  python::handle<> holder(arr);
+  auto *pa = reinterpret_cast<PyArrayObject *>(arr);
+  const auto nAts = static_cast<npy_intp>(mol.getNumAtoms());
+  if (PyArray_DIM(pa, 0) != nAts || PyArray_DIM(pa, 1) != nAts) {
+    throw ValueErrorException(
+        "the distance matrix must have shape (nAtoms, nAtoms)");
+  }
+  const auto *data = static_cast<const double *>(PyArray_DATA(pa));
+  res.assign(data, data + nAts * nAts);
+  return true;
+}
+
+double CalcBalabanJHelper(const RDKit::ROMol &mol, python::object dMat) {
+  std::vector<double> dm;
+  return RDKit::Descriptors::calcBalabanJ(
+      mol, pyObjectToDistMat(mol, dMat, dm) ? dm.data() : nullptr);
+}
+
+double CalcBertzCTHelper(const RDKit::ROMol &mol, unsigned int cutoff,
+                         python::object dMat) {
+  std::vector<double> dm;
+  return RDKit::Descriptors::calcBertzCT(
+      mol, cutoff, pyObjectToDistMat(mol, dMat, dm) ? dm.data() : nullptr);
+}
+
+#ifdef RDK_HAS_EIGEN3  
+double CalcIpcHelper(const RDKit::ROMol &mol, bool avg, python::object dMat) {
+  std::vector<double> dm;
+  return RDKit::Descriptors::calcIpc(
+      mol, avg, pyObjectToDistMat(mol, dMat, dm) ? dm.data() : nullptr);
+}
+
+double CalcAvgIpcHelper(const RDKit::ROMol &mol, python::object dMat) {
+  return CalcIpcHelper(mol, true, dMat);
+}
+#endif
+
+python::tuple QEDPropertiesToTuple(
+    const RDKit::Descriptors::QEDProperties &props) {
+  return python::make_tuple(props.MW, props.ALOGP, props.HBA, props.HBD,
+                            props.PSA, props.ROTB, props.AROM, props.ALERTS);
+}
+
+RDKit::Descriptors::QEDProperties pyObjectToQEDProperties(python::object vals) {
+  std::vector<double> v;
+  pythonObjectToVect<double>(vals, v);
+  if (v.size() != 8) {
+    throw ValueErrorException("QED properties and weights have 8 values");
+  }
+  RDKit::Descriptors::QEDProperties res;
+  res.MW = v[0];
+  res.ALOGP = v[1];
+  res.HBA = v[2];
+  res.HBD = v[3];
+  res.PSA = v[4];
+  res.ROTB = v[5];
+  res.AROM = v[6];
+  res.ALERTS = v[7];
+  return res;
+}
+
+python::tuple CalcQEDPropertiesHelper(const RDKit::ROMol &mol) {
+  return QEDPropertiesToTuple(RDKit::Descriptors::calcQEDProperties(mol));
+}
+
+double CalcQEDHelper(const RDKit::ROMol &mol, python::object weights,
+                     python::object qedProperties) {
+  auto w = weights.is_none() ? RDKit::Descriptors::QEDWeightsMean
+                             : pyObjectToQEDProperties(weights);
+  if (qedProperties.is_none()) {
+    return RDKit::Descriptors::calcQED(mol, w);
+  }
+  return RDKit::Descriptors::calcQED(pyObjectToQEDProperties(qedProperties), w);
+}
+
 }  // namespace
 
 BOOST_PYTHON_MODULE(rdMolDescriptors) {
+  rdkit_import_array();
   python::scope().attr("__doc__") =
       "Module containing functions to compute molecular descriptors";
 
@@ -935,7 +1213,8 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       .setattr("atomTypes", atomPairTypes)
       .setattr("numPathBits", RDKit::AtomPairs::numPathBits)
       .setattr("numAtomPairFingerprintBits",
-               RDKit::AtomPairs::numAtomPairFingerprintBits);
+               RDKit::AtomPairs::numAtomPairFingerprintBits)
+      .def("__setattr__", &safeSetattr);
   docString = "Returns the atom code (hash) for an atom";
   python::def("GetAtomPairAtomCode", RDKit::AtomPairs::getAtomCode,
               (python::arg("atom"), python::arg("branchSubtract") = 0,
@@ -1541,6 +1820,17 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
               (python::arg("mol"), python::arg("atoms") = python::object()),
               docString.c_str());
 
+  docString =
+      "Returns the synthetic accessibility score of Ertl and Schuffenhauer, "
+      "from 1 (easy to make) to 10 (hard to make).\n\n"
+      "Stereocenters are counted with the new stereo perception, so results "
+      "differ from Contrib/SA_Score/sascorer.py where the two perceptions "
+      "disagree.";
+  python::def("CalcSAScore",
+              static_cast<double (*)(const RDKit::ROMol &)>(
+                  RDKit::Descriptors::calcSAScore),
+              (python::arg("mol")), docString.c_str());
+
   python::scope().attr("_CalcNumAtomStereoCenters_version") =
       RDKit::Descriptors::NumAtomStereoCentersVersion;
   docString =
@@ -1589,6 +1879,9 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "for name, value in zip(properties.GetPropertyNames(), "
       "properties.ComputeProperties(mol)):\n"
       "  print(name, value)\n\n"
+      "To compute properties for many molecules at once (returns a numpy "
+      "array with one row per molecule)\n"
+      "values = properties.ComputeProperties(mols, numThreads=4)\n\n"
       "";
 
   python::class_<RDKit::Descriptors::Properties,
@@ -1600,6 +1893,26 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
            &RDKit::Descriptors::Properties::getPropertyNames,
            python::args("self"),
            "Return the property names computed by this instance")
+      .def("ComputeProperties", computePropertiesForMolsHelper,
+           ((python::arg("self"), python::arg("mols")),
+            python::arg("numThreads") = 1),
+           R"DOC(Compute the properties for a sequence of molecules.
+
+  ARGUMENTS:
+    - mols: an iterable of molecules. None entries are allowed and produce
+      a row of NaNs.
+    - numThreads: the number of threads to use, only has an effect if the
+      RDKit was built with multi-thread support. If this is zero, the max
+      supported by the system will be used. If it is negative, that number
+      is subtracted from the max supported by the system.
+      Python-defined properties are always computed on the calling thread.
+
+  RETURNS:
+    a numpy array of floats with shape (len(mols), len(GetPropertyNames())).
+    Row i contains the values ComputeProperties(mols[i]) returns. Values that
+    cannot be computed are NaN; exceptions raised by Python-defined
+    properties are propagated.
+)DOC")
       .def("ComputeProperties",
            &RDKit::Descriptors::Properties::computeProperties,
            ((python::arg("self"), python::arg("mol")),
@@ -1659,31 +1972,79 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
   docString =
       R"DOC(ARGUMENTS:
       "   - mol: molecule or protein under consideration
+      "   - radii: radii for atoms of input mol (get using GetPeriodicTable or provide custom list)
       "   - isProtein: flag to indicate if the input is a protein (default=False, free ligand).
       "   - includeLigand: flag to include or exclude a bound ligand when input is a protein (default=True)
       "   - probeRadius: radius of the solvent probe (default=1.2)
-      "   - depth: control of number of dots per atom (default=4)
-      "   - dotDensity: control of accuracy (default=0)
+      "   - confId: conformer ID to consider (default=-1)
       ")DOC";
-  python::class_<RDKit::Descriptors::DoubleCubicLatticeVolume>(
+
+  using DCLVDotDensity = RDKit::Descriptors::DoubleCubicLatticeVolume::DotDensity;
+  python::enum_<DCLVDotDensity>("DCLVDotDensity", "DCLV surface dot density")
+      .value("Dots320", DCLVDotDensity::Dots320)
+      .value("Dots1280", DCLVDotDensity::Dots1280)
+      .value("Dots5120", DCLVDotDensity::Dots5120);
+
+  python::class_<
+      RDKit::Descriptors::DoubleCubicLatticeVolume,
+      boost::shared_ptr<RDKit::Descriptors::DoubleCubicLatticeVolume>>(
       "DoubleCubicLatticeVolume",
       "Class for the Double Cubic Lattice Volume method",
-      python::init<const RDKit::ROMol &,
-                   python::optional<bool, bool, double, int, int>>(
-          (python::args("self", "mol"), python::args("isProtein") = false,
-           python::args("includeLigand") = true,
-           python::args("probeRadius") = 1.2, python::args("depth") = 4,
-           python::args("dotDensity") = 0),
-          docString.c_str()))
+      python::init<const RDKit::ROMol &, bool, bool, double, int>(
+          (python::arg("mol"), python::arg("isProtein") = false,
+           python::arg("includeLigand") = true,
+           python::arg("probeRadius") = 1.4, python::arg("confId") = -1)))
+      .def("__init__",
+           python::make_constructor(
+               &getDoubleCubicLatticeVolume, python::default_call_policies(),
+               (python::arg("mol"), python::arg("radii"),
+                python::arg("isProtein") = false,
+                python::arg("includeLigand") = true,
+                python::arg("probeRadius") = 1.4, python::arg("confId") = -1)),
+           docString.c_str())
+      .def_readwrite(
+          "dotDensity", &RDKit::Descriptors::DoubleCubicLatticeVolume::dotDensity,
+          "DCLVDotDensity.Dots320 (default), Dots1280 or Dots5120.")
       .def("GetSurfaceArea",
            &RDKit::Descriptors::DoubleCubicLatticeVolume::getSurfaceArea,
+           (python::args("self")),
            "Get the Surface Area of the Molecule or Protein")
+      .def("GetAtomSurfaceArea",
+           &RDKit::Descriptors::DoubleCubicLatticeVolume::getAtomSurfaceArea,
+           (python::arg("atom_idx")),
+           "Get the surface area of atom with atom_idx")
+      .def("GetPolarSurfaceArea",
+           &RDKit::Descriptors::DoubleCubicLatticeVolume::getPolarSurfaceArea,
+           (python::arg("includeSandP") = false,
+            python::arg("includeHs") = false),
+           "Get the Polar Surface Area of the Molecule or Protein")
+      .def(
+          "GetPartialSurfaceArea", &getPartialSurfaceAreaHelper,
+          (python::arg("atomIndices")),
+          "Get the Partial Surface Area of the Molecule or Protein for specified subset of atoms")
+      .def(
+          "GetSurfacePoints", &getSurfacePointsHelper,
+          (python::arg("self"), python::arg("allPoints") = false),
+          "Get the set of points representing the surface. If allPoints is True, returns all surface points; otherwise, returns the standard surface points.")
       .def("GetVolume",
            &RDKit::Descriptors::DoubleCubicLatticeVolume::getVolume,
            "Get the Total Volume of the Molecule or Protein")
       .def("GetVDWVolume",
            &RDKit::Descriptors::DoubleCubicLatticeVolume::getVDWVolume,
            "Get the van der Waals Volume of the Molecule or Protein")
+      .def(
+          "GetAtomVolume",
+          &RDKit::Descriptors::DoubleCubicLatticeVolume::getAtomVolume,
+          (python::arg("atomIdx"), python::arg("solventRadius")),
+          "Get the volume atom of atom_idx with volume for specified Probe Radius")
+      .def("GetPolarVolume",
+           &RDKit::Descriptors::DoubleCubicLatticeVolume::getPolarVolume,
+           (python::arg("includeSandP") = false,
+            python::arg("includeHs") = false),
+           "Get the Polar Volume of the Molecule or Protein")
+      .def(
+          "GetPartialVolume", &getPartialVolumeHelper, python::arg("atomIdx"),
+          "Get the Partial Volume of the Molecule or Protein for specified subset of atoms")
       .def("GetCompactness",
            &RDKit::Descriptors::DoubleCubicLatticeVolume::getCompactness,
            "Get the Compactness of the Protein")
@@ -1840,6 +2201,211 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
 
 #endif
 
+  python::class_<RDKit::Descriptors::EStates>("EStates",
+			 "Holds the maximum and minimum EState and absolute EState indices [Hall, Mohney and Kier]",
+			 python::no_init)
+    .def_readonly("maxEState", &RDKit::Descriptors::EStates::maxEState,
+		  "Maximum EState index")
+    .def_readonly("minEState", &RDKit::Descriptors::EStates::minEState,
+		  "Minimum EState index")
+    .def_readonly("maxAbsEState", &RDKit::Descriptors::EStates::maxAbsEState,
+		  "Maximum Absolute EState index")
+    .def_readonly("minAbsEState", &RDKit::Descriptors::EStates::minAbsEState,
+		  "Minimum Absolute EState index")
+    ;
+
+  python::def("CalcEStates", RDKit::Descriptors::calcEStates,
+	      python::arg("mol"),
+              "Returns the maximum and minimum EState and absolute EState indices for the molecule (Hall, Mohney and Kier, "
+              "JCICS 31, 76-81 (1991))");
+
+  python::def("CalcEStateIndices", CalcEStateIndicesHelper, python::arg("mol"),
+              "Returns the EState indices of the atoms (Hall, Mohney and Kier, "
+              "JCICS 31, 76-81 (1991))");
+  python::scope().attr("_CalcEStateIndices_version") =
+      RDKit::Descriptors::EStateIndicesVersion;
+  python::def("CalcMaxEStateIndex", RDKit::Descriptors::calcMaxEStateIndex,
+              python::arg("mol"), "Returns the largest EState index");
+  python::scope().attr("_CalcMaxEStateIndex_version") =
+      RDKit::Descriptors::MaxEStateIndexVersion;
+  python::def("CalcMinEStateIndex", RDKit::Descriptors::calcMinEStateIndex,
+              python::arg("mol"), "Returns the smallest EState index");
+  python::scope().attr("_CalcMinEStateIndex_version") =
+      RDKit::Descriptors::MinEStateIndexVersion;
+  python::def("CalcMaxAbsEStateIndex",
+              RDKit::Descriptors::calcMaxAbsEStateIndex, python::arg("mol"),
+              "Returns the largest absolute EState index");
+  python::scope().attr("_CalcMaxAbsEStateIndex_version") =
+      RDKit::Descriptors::MaxAbsEStateIndexVersion;
+  python::def("CalcMinAbsEStateIndex",
+              RDKit::Descriptors::calcMinAbsEStateIndex, python::arg("mol"),
+              "Returns the smallest absolute EState index");
+  python::scope().attr("_CalcMinAbsEStateIndex_version") =
+      RDKit::Descriptors::MinAbsEStateIndexVersion;
+  python::def("CalcEState_VSA", CalcEState_VSAHelper,
+              (python::arg("mol"), python::arg("bins") = python::object()),
+              "Returns the EState_VSA descriptors: the VSA contributions of "
+              "the atoms binned by EState index (bins defaults to the "
+              "EState_VSA bins)");
+  python::scope().attr("_CalcEState_VSA_version") =
+      RDKit::Descriptors::EState_VSAVersion;
+  python::def("CalcVSA_EState", CalcVSA_EStateHelper,
+              (python::arg("mol"), python::arg("bins") = python::object()),
+              "Returns the VSA_EState descriptors: the EState indices of the "
+              "atoms binned by VSA contribution (bins defaults to the "
+              "VSA_EState bins)");
+  python::scope().attr("_CalcVSA_EState_version") =
+      RDKit::Descriptors::VSA_EStateVersion;
+
+  python::def("CalcChi0", RDKit::Descriptors::calcChi0, python::arg("mol"),
+              "From equations (1),(9) and (10) of Rev. Comp. Chem. vol 2, "
+              "367-422, (1991)");
+  python::scope().attr("_CalcChi0_version") = RDKit::Descriptors::chi0Version;
+  python::def("CalcChi1", RDKit::Descriptors::calcChi1, python::arg("mol"),
+              "From equations (1),(11) and (12) of Rev. Comp. Chem. vol 2, "
+              "367-422, (1991)");
+  python::scope().attr("_CalcChi1_version") = RDKit::Descriptors::chi1Version;
+  python::def("CalcBalabanJ", CalcBalabanJHelper,
+              (python::arg("mol"), python::arg("dMat") = python::object()),
+              "Returns Balaban's J value (Chem. Phys. Lett. vol 89, 399-404, "
+              "(1982)). dMat is an optional (nAtoms, nAtoms) distance matrix "
+              "to use instead of the bond-order weighted one");
+  python::scope().attr("_CalcBalabanJ_version") =
+      RDKit::Descriptors::balabanJVersion;
+  python::def("CalcBertzCT", CalcBertzCTHelper,
+              (python::arg("mol"), python::arg("cutoff") = 100,
+               python::arg("dMat") = python::object()),
+              "Returns Bertz's complexity index (J. Am. Chem. Soc., vol 103, "
+              "3599-3601 (1981)). dMat is an optional (nAtoms, nAtoms) "
+              "distance matrix used to assign the symmetry classes instead "
+              "of the bond-order weighted one");
+  python::scope().attr("_CalcBertzCT_version") =
+      RDKit::Descriptors::bertzCTVersion;
+#ifdef RDK_HAS_EIGEN3  
+  python::def("CalcIpc", CalcIpcHelper,
+              (python::arg("mol"), python::arg("avg") = false,
+               python::arg("dMat") = python::object()),
+              "Returns the information content of the coefficients of the "
+              "characteristic polynomial of the adjacency matrix (Eq 6 of "
+              "Bonchev & Trinajstic, J. Chem. Phys. vol 67, 4517-4533 "
+              "(1977)); with avg, divided by the total population. dMat is "
+              "an optional (nAtoms, nAtoms) distance matrix; the adjacency "
+              "matrix is taken from its entries equal to 1");
+  python::scope().attr("_CalcIpc_version") = RDKit::Descriptors::ipcVersion;
+  python::def("CalcAvgIpc", CalcAvgIpcHelper,
+              (python::arg("mol"), python::arg("dMat") = python::object()),
+              "Returns the average information content (Eq 7 of Bonchev & "
+              "Trinajstic). dMat is as for CalcIpc");
+  python::scope().attr("_CalcAvgIpc_version") =
+      RDKit::Descriptors::avgIpcVersion;
+#endif
+  python::def("CalcHeavyAtomMolWt", RDKit::Descriptors::calcHeavyAtomMolWt,
+              python::arg("mol"),
+              "Returns the average molecular weight ignoring hydrogens");
+  python::scope().attr("_CalcHeavyAtomMolWt_version") =
+      RDKit::Descriptors::HeavyAtomMolWtVersion;
+  python::def("CalcNumValenceElectrons",
+              RDKit::Descriptors::calcNumValenceElectrons, python::arg("mol"),
+              "Returns the number of valence electrons");
+  python::scope().attr("_CalcNumValenceElectrons_version") =
+      RDKit::Descriptors::NumValenceElectronsVersion;
+  python::def("CalcNumRadicalElectrons",
+              RDKit::Descriptors::calcNumRadicalElectrons, python::arg("mol"),
+              "Returns the number of radical electrons");
+  python::scope().attr("_CalcNumRadicalElectrons_version") =
+      RDKit::Descriptors::NumRadicalElectronsVersion;
+
+
+  python::class_<RDKit::Descriptors::PartialCharges>("PartialCharges",
+			 "Computes max and min of Gasteiger partial charges and absolute partial charges",
+			 python::no_init)
+    .def_readonly("maxPartialCharge", &RDKit::Descriptors::PartialCharges::maxPartialCharge,
+		  "Maximum partial charge")
+    .def_readonly("minPartialCharge", &RDKit::Descriptors::PartialCharges::minPartialCharge,
+		  "Minimum partial charge")
+    .def_readonly("maxAbsPartialCharge", &RDKit::Descriptors::PartialCharges::maxAbsPartialCharge,
+		  "Maximum Absolute partial charge")
+    .def_readonly("minAbsPartialCharge", &RDKit::Descriptors::PartialCharges::minAbsPartialCharge,
+		  "Minimum Absolute partial charge")
+    ;
+
+  python::def("CalcPartialCharges", RDKit::Descriptors::calcPartialCharges,
+              python::arg("mol"),
+              "Returns Computes max and min of Gasteiger partial charges and absolute partial charges"
+              "molecule with no atoms return -500 for max and 500 for minimum charges");
+  
+  python::def("CalcMaxPartialCharge", RDKit::Descriptors::calcMaxPartialCharge,
+              python::arg("mol"),
+              "Returns the largest Gasteiger partial charge (-500 for a "
+              "molecule with no atoms)");
+  python::scope().attr("_CalcMaxPartialCharge_version") =
+      RDKit::Descriptors::MaxPartialChargeVersion;
+  python::def("CalcMinPartialCharge", RDKit::Descriptors::calcMinPartialCharge,
+              python::arg("mol"),
+              "Returns the smallest Gasteiger partial charge (500 for a "
+              "molecule with no atoms)");
+  python::scope().attr("_CalcMinPartialCharge_version") =
+      RDKit::Descriptors::MinPartialChargeVersion;
+  python::def("CalcMaxAbsPartialCharge",
+              RDKit::Descriptors::calcMaxAbsPartialCharge, python::arg("mol"),
+              "Returns the largest absolute Gasteiger partial charge");
+  python::scope().attr("_CalcMaxAbsPartialCharge_version") =
+      RDKit::Descriptors::MaxAbsPartialChargeVersion;
+  python::def("CalcMinAbsPartialCharge",
+              RDKit::Descriptors::calcMinAbsPartialCharge, python::arg("mol"),
+              "Returns the smallest absolute Gasteiger partial charge");
+  python::scope().attr("_CalcMinAbsPartialCharge_version") =
+      RDKit::Descriptors::MinAbsPartialChargeVersion;
+  python::def("CalcFpDensityMorgan", RDKit::Descriptors::calcFpDensityMorgan,
+              (python::arg("mol"), python::arg("radius")),
+              "Returns the number of distinct Morgan count fingerprint "
+              "elements of the given radius per heavy atom");
+  python::scope().attr("_CalcFpDensityMorgan_version") =
+      RDKit::Descriptors::FpDensityMorganVersion;
+
+  python::def("GetFragmentDescriptorNames", GetFragmentDescriptorNamesHelper,
+              "Returns the names of the fragment descriptors (fr_*), in the "
+              "order used by CalcFragmentDescriptors");
+  python::def("GetFragmentDescriptorSmarts", GetFragmentDescriptorSmartsHelper,
+              "Returns the SMARTS of the fragment descriptors, in the order "
+              "of GetFragmentDescriptorNames");
+  python::def("GetFragmentDescriptorDescriptions",
+              GetFragmentDescriptorDescriptionsHelper,
+              "Returns the descriptions of the fragment descriptors, in the "
+              "order of GetFragmentDescriptorNames");
+  python::def("CalcFragmentDescriptors", CalcFragmentDescriptorsHelper,
+              (python::arg("mol"), python::arg("countUnique") = true),
+              "Returns the number of matches of each fragment pattern, in "
+              "the order of GetFragmentDescriptorNames. Only unique matches "
+              "are counted unless countUnique is false");
+  python::def("CalcFragmentDescriptor", CalcFragmentDescriptorHelper,
+              (python::arg("mol"), python::arg("name"),
+               python::arg("countUnique") = true),
+              "Returns the number of matches of one fragment pattern, e.g. "
+              "'fr_benzene'. Only unique matches are counted unless "
+              "countUnique is false");
+  python::scope().attr("_CalcFragmentDescriptors_version") =
+      RDKit::Descriptors::FragmentDescriptorsVersion;
+
+  python::def("CalcQEDProperties", CalcQEDPropertiesHelper, python::arg("mol"),
+              "Returns the properties used by QED: (MW, ALOGP, HBA, HBD, PSA, "
+              "ROTB, AROM, ALERTS)");
+  python::def("CalcQED", CalcQEDHelper,
+              (python::arg("mol"), python::arg("weights") = python::object(),
+               python::arg("qedProperties") = python::object()),
+              "Returns the QED (quantitative estimate of drug-likeness) of a "
+              "molecule. weights (8 values, in the order of "
+              "CalcQEDProperties) defaults to the mean weights; if "
+              "qedProperties is given it is used instead of calculating the "
+              "properties of mol");
+  python::scope().attr("_CalcQED_version") = RDKit::Descriptors::QEDVersion;
+
+  python::def("CalcSPS", RDKit::Descriptors::calcSPS,
+              (python::arg("mol"), python::arg("normalize") = true),
+              "Returns the spacial score (SPS) of a molecule, normalized by "
+              "the number of heavy atoms unless normalize is false");
+  python::scope().attr("_CalcSPS_version") = RDKit::Descriptors::SPSVersion;
+
 #ifdef RDK_HAS_EIGEN3
   python::scope().attr("_BCUT2D_version") = RDKit::Descriptors::BCUT2DVersion;
   std::pair<double, double> (*BCUT_atomprops)(
@@ -1879,7 +2445,8 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
   python::def("BCUT2D", BCUT_atomprops,
               (python::arg("mol"), python::arg("atom_propname")),
               docString.c_str());
-
+#endif
+  
   docString =
       "Adds the oxidation number/state to the atoms of a molecule as"
       " property OxidationNumber on each atom.  Use Pauling"
@@ -1887,5 +2454,5 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "  This is experimental code, still under development.";
   python::def("CalcOxidationNumbers", RDKit::Descriptors::calcOxidationNumbers,
               (python::arg("mol")), docString.c_str());
-#endif
+
 }

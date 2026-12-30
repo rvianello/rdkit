@@ -16,6 +16,7 @@
 #include <GraphMol/ROMol.h>
 #include <GraphMol/MolPickler.h>
 #include <vector>
+#include <span>
 #include <GraphMol/Substruct/SubstructMatch.h>
 #include <DataStructs/ExplicitBitVect.h>
 
@@ -45,10 +46,11 @@ class RDKIT_TAUTOMERQUERY_EXPORT TautomerQuery {
 
   // tests if a match to the template matches a specific tautomer
   bool matchTautomer(const ROMol &mol, const ROMol &tautomer,
-                     const std::vector<unsigned int> &match,
+                     const std::span<const unsigned int> &match,
                      const SubstructMatchParameters &params) const;
 
  public:
+  TautomerQuery() = default;
   TautomerQuery(std::vector<ROMOL_SPTR> tautomers,
                 const ROMol *const templateMolecule,
                 std::vector<size_t> modifiedAtoms,

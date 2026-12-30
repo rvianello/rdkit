@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2022 Greg Landrum
+//  Copyright (C) 2022-2025 Greg Landrum
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -22,6 +22,7 @@
 #include <GraphMol/Fingerprints/RDKitFPGenerator.h>
 #include <GraphMol/Fingerprints/TopologicalTorsionGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
+#include <GraphMol/Fingerprints/FingerprintUtil.h>
 
 #include <GraphMol/FileParsers/MolSupplier.h>
 #include <GraphMol/FileParsers/FileParsers.h>
@@ -474,5 +475,160 @@ TEST_CASE("github #6679: suspicious value for atom pair code calculation") {
       CHECK(fp->getNumOnBits() == 1);
       CHECK((*fp)[pr.second]);
     }
+  }
+}
+
+TEST_CASE("atomsPerBit") {
+  auto mol = "c1ccccn1"_smiles;
+  REQUIRE(mol);
+  AdditionalOutput ao;
+  ao.allocateAtomsPerBit();
+  REQUIRE(ao.atomsPerBit);
+  FingerprintFuncArguments args;
+  args.additionalOutput = &ao;
+  SECTION("Morgan") {
+    unsigned radius = 2;
+    std::unique_ptr<FingerprintGenerator<std::uint64_t>> fpg(
+        MorganFingerprint::getMorganGenerator<std::uint64_t>(radius));
+    REQUIRE(fpg);
+    auto fp = fpg->getFingerprint(*mol, args);
+    auto &apb = *ao.atomsPerBit;
+    REQUIRE(apb.size() == fp->getNumOnBits());
+    REQUIRE(apb[378].size() == 1);
+    CHECK(apb[378][0] == std::vector<int>({5}));
+    REQUIRE(apb[1155].size() == 2);
+    CHECK(apb[1155][0] == std::vector<int>({3, 1, 2, 4, 5}));
+  }
+  SECTION("RDKit") {
+    unsigned minPath = 1;
+    unsigned maxPath = 5;
+    std::unique_ptr<FingerprintGenerator<std::uint64_t>> fpg(
+        RDKitFP::getRDKitFPGenerator<std::uint64_t>(minPath, maxPath));
+    REQUIRE(fpg);
+    auto fp = fpg->getFingerprint(*mol, args);
+    auto &apb = *ao.atomsPerBit;
+    REQUIRE(apb.size() == fp->getNumOnBits());
+    REQUIRE(apb[104].size() == 2);
+    REQUIRE(apb[104][0] == std::vector<int>({0, 1, 2, 4, 5}));
+  }
+  SECTION("AP") {
+    std::unique_ptr<FingerprintGenerator<std::uint64_t>> fpg(
+        AtomPair::getAtomPairGenerator<std::uint64_t>());
+    REQUIRE(fpg);
+    auto fp = fpg->getFingerprint(*mol, args);
+    auto &apb = *ao.atomsPerBit;
+    REQUIRE(apb.size() == fp->getNumOnBits());
+    REQUIRE(apb[1244].size() == 4);
+    CHECK(apb[1244][0] == std::vector<int>({0, 2}));
+  }
+  SECTION("TT") {
+    std::unique_ptr<FingerprintGenerator<std::uint64_t>> fpg(
+        TopologicalTorsion::getTopologicalTorsionGenerator<std::uint64_t>());
+    REQUIRE(fpg);
+    auto fp = fpg->getFingerprint(*mol, args);
+    auto &apb = *ao.atomsPerBit;
+    REQUIRE(apb.size() == fp->getNumOnBits());
+    REQUIRE(apb[140].size() == 2);
+    REQUIRE(apb[140][0] == std::vector<int>({2, 1, 0, 5}));
+  }
+}
+
+TEST_CASE("RDKit fingerprinter and ignoreAtoms") {
+  auto mol = "CCO"_smiles;
+  REQUIRE(mol);
+  RDKitFP::RDKitFPArguments args;
+  args.d_numBitsPerFeature = 1;
+  std::unique_ptr<FingerprintGenerator<std::uint64_t>> fpg{
+      RDKitFP::getRDKitFPGenerator<std::uint64_t>(args)};
+  REQUIRE(fpg);
+  std::unique_ptr<SparseBitVect> fp1{fpg->getSparseFingerprint(*mol)};
+  CHECK(fp1->getNumOnBits() == 3);
+  std::vector<std::uint32_t> ignoreAtoms = {2};
+  RDKit::FingerprintFuncArguments funcArgs;
+  funcArgs.ignoreAtoms = &ignoreAtoms;
+  std::unique_ptr<SparseBitVect> fp2{
+      fpg->getSparseFingerprint(*mol, funcArgs)};
+  CHECK(fp2->getNumOnBits() == 1);
+  std::vector<int> obl;
+  fp2->getOnBits(obl);
+  REQUIRE(obl.size() == 1);
+  CHECK((*fp1)[obl[0]] == 1);
+  // make sure we continue to ignore the atoms even if they are fromAtoms
+  funcArgs.fromAtoms = &ignoreAtoms;
+  std::unique_ptr<SparseBitVect> fp3{
+      fpg->getSparseFingerprint(*mol, funcArgs)};
+  CHECK(fp3->getNumOnBits() == 0);
+}
+
+TEST_CASE("Morgan feature invariants take at most 32 patterns") {
+  using Catch::Matchers::ContainsSubstring;
+  auto mol = "OCCN"_smiles;
+  REQUIRE(mol);
+  std::vector<std::unique_ptr<ROMol>> owned;
+  std::vector<const ROMol *> patterns;
+  for (unsigned int i = 0; i < 32; ++i) {
+    owned.emplace_back(SmartsToMol("[OX2]"));
+    REQUIRE(owned.back());
+    patterns.push_back(owned.back().get());
+  }
+  std::vector<std::uint32_t> invars(mol->getNumAtoms());
+
+  SECTION("32 patterns fill the invariant") {
+    MorganFingerprints::getFeatureInvariants(*mol, invars, &patterns);
+    CHECK(invars[0] == 0xffffffffu);
+    CHECK(invars[3] == 0u);
+  }
+  SECTION("33 are rejected") {
+    owned.emplace_back(SmartsToMol("[OX2]"));
+    patterns.push_back(owned.back().get());
+    CHECK_THROWS_WITH(
+        MorganFingerprints::getFeatureInvariants(*mol, invars, &patterns),
+        ContainsSubstring("getFeatureInvariants() takes at most 32"));
+    CHECK_THROWS_WITH(
+        MorganFingerprint::MorganFeatureAtomInvGenerator(&patterns),
+        ContainsSubstring("MorganFeatureAtomInvGenerator takes at most 32"));
+  }
+  SECTION("a null pattern is rejected") {
+    patterns[1] = nullptr;
+    CHECK_THROWS_WITH(
+        MorganFingerprints::getFeatureInvariants(*mol, invars, &patterns),
+        ContainsSubstring("getFeatureInvariants() got a null pattern"));
+    CHECK_THROWS_WITH(
+        MorganFingerprint::MorganFeatureAtomInvGenerator(&patterns),
+        ContainsSubstring("MorganFeatureAtomInvGenerator got a null pattern"));
+  }
+}
+
+TEST_CASE("Morgan feature patterns are checked when read from JSON") {
+  using Catch::Matchers::ContainsSubstring;
+  auto pattern = "[OX2]"_smarts;
+  REQUIRE(pattern);
+  std::vector<const ROMol *> patterns(32, pattern.get());
+  MorganFingerprint::MorganFeatureAtomInvGenerator atomInvGen(&patterns);
+  MorganFingerprint::MorganArguments args;
+  std::unique_ptr<FingerprintGenerator<std::uint64_t>> fpGenerator(
+      MorganFingerprint::getMorganGenerator<std::uint64_t>(args, &atomInvGen));
+  REQUIRE(fpGenerator);
+  auto json = generatorToJSON(*fpGenerator);
+  const std::string arrayStart = R"("patternSMARTS":[)";
+  auto arrayPos = json.find(arrayStart);
+  REQUIRE(arrayPos != std::string::npos);
+  arrayPos += arrayStart.size();
+  REQUIRE(generatorFromJSON(json));
+
+  SECTION("33 patterns") {
+    json.insert(arrayPos, R"("[OX2]",)");
+    CHECK_THROWS_WITH(
+        generatorFromJSON(json),
+        ContainsSubstring("MorganFeatureAtomInvGenerator takes at most 32"));
+  }
+  SECTION("a pattern that does not parse") {
+    // Replace the first pattern rather than adding one, so the count stays
+    // within the limit.
+    auto end = json.find(',', arrayPos);
+    REQUIRE(end != std::string::npos);
+    json.replace(arrayPos, end - arrayPos, R"("C(")");
+    CHECK_THROWS_WITH(generatorFromJSON(json),
+                      ContainsSubstring("could not parse pattern SMARTS C("));
   }
 }

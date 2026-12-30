@@ -1,6 +1,3 @@
-#line 1 "/localhome/glandrum/RDKit_git/Code/GraphMol/SmilesParse/lex.yysmarts.cpp"
-
-#line 3 "/localhome/glandrum/RDKit_git/Code/GraphMol/SmilesParse/lex.yysmarts.cpp"
 
 #define  YY_INT_ALIGNED short int
 
@@ -561,8 +558,8 @@ static void yynoreturn yy_fatal_error ( const char* msg , yyscan_t yyscanner );
 	yyg->yy_hold_char = *yy_cp; \
 	*yy_cp = '\0'; \
 	yyg->yy_c_buf_p = yy_cp;
-#define YY_NUM_RULES 183
-#define YY_END_OF_BUFFER 184
+#define YY_NUM_RULES 184
+#define YY_END_OF_BUFFER 185
 /* This struct is not used in this scanner,
    but its presence is necessary. */
 struct yy_trans_info
@@ -570,32 +567,33 @@ struct yy_trans_info
 	flex_int32_t yy_verify;
 	flex_int32_t yy_nxt;
 	};
-static const flex_int16_t yy_accept[221] =
+static const flex_int16_t yy_accept[222] =
     {   0,
-        0,    0,    0,    0,    0,    0,    0,    0,  184,  182,
-      181,  171,  148,  151,  168,  173,  159,  143,  157,  174,
-      156,  167,  153,  169,  170,  146,  172,  182,  149,    6,
-      145,  123,  124,  127,  122,  132,  125,  126,  128,  129,
-      164,  152,  166,  182,  147,  144,  133,  134,  135,  136,
-      137,  138,  162,  163,  150,  151,  145,  123,  124,  112,
-      182,  127,  182,  122,  132,   16,  182,  182,  125,  126,
-      128,  120,  129,  182,   87,   20,   69,  114,   35,  118,
-      165,  144,  113,  119,  121,  138,  182,  116,  115,  117,
-      160,  161,  154,  155,    0,    0,    0,    0,    0,  131,
+        0,    0,    0,    0,    0,    0,    0,    0,  185,  183,
+      182,  172,  149,  152,  169,  174,  160,  144,  158,  175,
+      157,  168,  154,  170,  171,  147,  173,  183,  150,    6,
+      146,  124,  125,  128,  123,  133,  126,  127,  129,  130,
+      165,  153,  167,  183,  148,  145,  134,  135,  136,  137,
+      138,  139,  163,  164,  151,  152,  146,  124,  125,  112,
+      183,  128,  183,  123,  133,   16,  183,  183,  126,  127,
+      129,  120,  130,  183,   87,   20,   69,  114,   35,  118,
+      166,  145,  113,  119,  122,  121,  139,  183,  116,  115,
+      117,  161,  162,  155,  156,    0,    0,    0,    0,    0,
 
-      130,  152,  175,  176,  177,  178,  179,  180,  158,   84,
-       43,   13,   90,   15,   30,   80,   74,   51,    9,  102,
-       78,   92,   17,   44,   53,   93,   91,  107,   23,   21,
-       50,   26,  100,  105,   61,   63,   94,   58,   24,  109,
-       95,   82,   28,   59,   29,    7,   67,   75,   62,  103,
-       45,   72,   32,   52,    8,   98,   66,  111,   96,   12,
-       22,   38,  104,   11,   37,   55,   10,   25,   97,   88,
-       71,   86,   77,   42,   56,   79,   54,   73,   89,   83,
-       33,   70,   99,  106,   41,   81,   40,   47,   18,   31,
-      101,   14,   57,   46,   34,   68,   60,   39,   48,   85,
+      132,  131,  153,  176,  177,  178,  179,  180,  181,  159,
+       84,   43,   13,   90,   15,   30,   80,   74,   51,    9,
+      102,   78,   92,   17,   44,   53,   93,   91,  107,   23,
+       21,   50,   26,  100,  105,   61,   63,   94,   58,   24,
+      109,   95,   82,   28,   59,   29,    7,   67,   75,   62,
+      103,   45,   72,   32,   52,    8,   98,   66,  111,   96,
+       12,   22,   38,  104,   11,   37,   55,   10,   25,   97,
+       88,   71,   86,   77,   42,   56,   79,   54,   73,   89,
+       83,   33,   70,   99,  106,   41,   81,   40,   47,   18,
+       31,  101,   14,   57,   46,   34,   68,   60,   39,   48,
 
-       19,   76,   64,    0,   49,   65,   27,   36,  140,  141,
-      139,  142,    2,    5,    3,    4,    1,  110,  108,    0
+       85,   19,   76,   64,    0,   49,   65,   27,   36,  141,
+      142,  140,  143,    2,    5,    3,    4,    1,  110,  108,
+        0
     } ;
 
 static const YY_CHAR yy_ec[256] =
@@ -643,18 +641,18 @@ static const YY_CHAR yy_meta[85] =
         1,    1,    1,    1
     } ;
 
-static const flex_int16_t yy_base[221] =
+static const flex_int16_t yy_base[222] =
     {   0,
-        0,    0,   79,    0,  217,  215,  213,  211,  220,  278,
+        0,    0,   79,    0,  222,  217,  215,  213,  221,  278,
       278,  278,  278,  278,  278,  278,  278,  278,  278,  278,
-      189,  278,  278,  278,  278,  278,  278,  202,  278,  103,
-      278,  141,  141,  278,  278,  278,  278,  278,  278,  278,
-      278,  149,  278,   69,  278,  278,  278,  278,  278,  278,
-      278,  278,  278,  278,  278,  192,   98,   33,  107,   76,
-       20,   74,  102,  122,   31,  126,  121,  131,  146,  116,
-      152,  171,  180,  196,  113,  278,  278,  120,  102,   68,
-      278,   77,  278,  278,  278,   41,   84,  278,  278,  278,
-      278,  278,  278,  278,  230,   63,   61,   49,  103,  278,
+      192,  278,  278,  278,  278,  278,  278,  203,  278,  103,
+      278,  142,  146,  278,  278,  278,  278,  278,  278,  278,
+      278,  155,  278,   69,  278,  278,  278,  278,  278,  278,
+      278,  278,  278,  278,  278,  195,   98,   33,  107,   76,
+       20,   74,  102,  122,   31,  127,  121,  131,  146,  125,
+      152,  171,  180,  196,  114,  278,  278,  127,  123,   68,
+      278,   87,  278,  278,  278,  278,   41,   89,  278,  278,
+      278,  278,  278,  278,  278,  230,   63,   61,   49,  103,
 
       278,  278,  278,  278,  278,  278,  278,  278,  278,  278,
       278,  278,  278,  278,  278,  278,  278,  278,  278,  278,
@@ -667,36 +665,38 @@ static const flex_int16_t yy_base[221] =
       278,  278,  278,  278,  278,  278,  278,  278,  278,  278,
       278,  278,  278,  278,  278,  278,  278,  278,  278,  278,
 
-      278,  278,  278,  116,  278,  278,  278,  278,  278,  278,
-      278,  278,  278,  278,  278,  278,  278,  278,  278,  278
+      278,  278,  278,  278,  116,  278,  278,  278,  278,  278,
+      278,  278,  278,  278,  278,  278,  278,  278,  278,  278,
+      278
     } ;
 
-static const flex_int16_t yy_def[221] =
+static const flex_int16_t yy_def[222] =
     {   0,
-      220,    1,    1,    3,    1,    1,    1,    1,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
+      221,    1,    1,    3,    1,    1,    1,    1,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
 
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
 
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,    0
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+        0
     } ;
 
 static const flex_int16_t yy_nxt[363] =
@@ -709,38 +709,38 @@ static const flex_int16_t yy_nxt[363] =
        10,   10,   10,   41,   42,   43,   44,   45,   46,   47,
        48,   10,   10,   10,   10,   10,   10,   10,   10,   10,
        49,   50,   51,   10,   52,   10,   10,   10,   10,   10,
-       10,   53,   54,   55,   56,  103,  104,  105,  106,  107,
-      108,  118,  215,  136,  137,  119,  138,  214,  120,  121,
+       10,   53,   54,   55,   56,  104,  105,  106,  107,  108,
+      109,  119,  216,  137,  138,  120,  139,  215,  121,  122,
 
-      122,  151,  213,  210,  152,   95,  100,  211,   57,   58,
+      123,  152,  214,  211,  153,   96,  101,  212,   57,   58,
        59,   60,   61,   62,   63,   64,   65,   66,   67,   68,
        69,   70,   71,   72,   73,   74,   75,   76,   77,   78,
-       79,   80,   96,  216,   81,  133,  139,   82,  207,  217,
-       83,  208,  140,  141,   84,   97,  212,  142,   98,   99,
-      134,  209,   85,   86,   87,  135,   88,   89,  110,   90,
-      143,  206,  111,  144,  145,  123,  112,  113,  124,  125,
-      126,  114,  115,  116,  117,  101,  127,  128,  129,  154,
-      130,  131,  205,  132,  146,  147,  148,  155,  218,  204,
-      171,  219,  159,  149,  156,  160,  150,  157,  158,  153,
+       79,   80,   97,  217,   81,  134,  140,   82,  208,  218,
+       83,  209,  141,  142,   84,   98,   85,  143,   99,  100,
+      135,  213,   86,   87,   88,  136,   89,   90,  111,   91,
+      144,  210,  112,  145,  146,  124,  113,  114,  125,  126,
+      127,  115,  116,  117,  118,  102,  128,  129,  130,  155,
+      131,  132,  207,  133,  147,  148,  149,  156,  219,  206,
+      205,  220,  160,  150,  157,  161,  151,  158,  159,  172,
 
-      109,  161,  162,  102,  164,  165,  163,  166,  167,  101,
-      172,  173,  168,  174,  100,   94,   93,  169,  170,  220,
-       92,  175,   92,  176,   91,  177,   91,  178,  179,  180,
-      181,  220,   95,  182,  183,  184,  185,  220,  220,  188,
-      189,  186,  190,  220,  191,  220,  192,  187,  220,  193,
-      194,  220,  220,  195,  196,  197,  198,  220,  199,   96,
-      220,  200,  201,  220,  202,  203,  220,  220,  220,  220,
-      220,  220,   97,  220,  220,   98,   99,    9,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
+      154,  162,  163,  110,  165,  166,  164,  167,  168,  103,
+      173,  174,  169,  175,  102,  101,   95,  170,  171,   94,
+      221,  176,   93,  177,   93,  178,   92,  179,  180,  181,
+      182,   92,   96,  183,  184,  185,  186,  221,  221,  189,
+      190,  187,  191,  221,  192,  221,  193,  188,  221,  194,
+      195,  221,  221,  196,  197,  198,  199,  221,  200,   97,
+      221,  201,  202,  221,  203,  204,  221,  221,  221,  221,
+      221,  221,   98,  221,  221,   99,  100,    9,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
 
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221
     } ;
 
 static const flex_int16_t yy_chk[363] =
@@ -754,37 +754,37 @@ static const flex_int16_t yy_chk[363] =
         1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
         1,    1,    1,    1,    1,    1,    1,    1,    1,    1,
         1,    1,    1,    1,    3,   44,   44,   44,   44,   44,
-       44,   58,   98,   61,   61,   58,   61,   97,   58,   58,
+       44,   58,   99,   61,   61,   58,   61,   98,   58,   58,
 
-       58,   65,   96,   86,   65,   30,   58,   86,    3,    3,
+       58,   65,   97,   87,   65,   30,   58,   87,    3,    3,
         3,    3,    3,    3,    3,    3,    3,    3,    3,    3,
         3,    3,    3,    3,    3,    3,    3,    3,    3,    3,
-        3,    3,   30,   99,    3,   60,   62,    3,   80,   99,
-        3,   80,   62,   62,    3,   30,   87,   62,   30,   30,
-       60,   82,    3,    3,    3,   60,    3,    3,   57,    3,
-       63,   79,   57,   63,   63,   59,   57,   57,   59,   59,
+        3,    3,   30,  100,    3,   60,   62,    3,   80,  100,
+        3,   80,   62,   62,    3,   30,    3,   62,   30,   30,
+       60,   88,    3,    3,    3,   60,    3,    3,   57,    3,
+       63,   82,   57,   63,   63,   59,   57,   57,   59,   59,
        59,   57,   57,   57,   57,   59,   59,   59,   59,   67,
-       59,   59,   78,   59,   64,   64,   64,   67,  204,   75,
-       70,  204,   68,   64,   67,   68,   64,   67,   67,   66,
+       59,   59,   79,   59,   64,   64,   64,   67,  205,   78,
+       75,  205,   68,   64,   67,   68,   64,   67,   67,   70,
 
-       56,   68,   68,   42,   69,   69,   68,   69,   69,   33,
-       71,   71,   69,   71,   32,   28,   21,   69,   69,    9,
-        8,   71,    7,   71,    6,   71,    5,   71,   71,   72,
-       72,    0,   95,   72,   72,   72,   72,    0,    0,   73,
+       66,   68,   68,   56,   69,   69,   68,   69,   69,   42,
+       71,   71,   69,   71,   33,   32,   28,   69,   69,   21,
+        9,   71,    8,   71,    7,   71,    6,   71,   71,   72,
+       72,    5,   96,   72,   72,   72,   72,    0,    0,   73,
        73,   72,   73,    0,   73,    0,   73,   72,    0,   73,
-       73,    0,    0,   73,   74,   74,   74,    0,   74,   95,
+       73,    0,    0,   73,   74,   74,   74,    0,   74,   96,
         0,   74,   74,    0,   74,   74,    0,    0,    0,    0,
-        0,    0,   95,    0,    0,   95,   95,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
+        0,    0,   96,    0,    0,   96,   96,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
 
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220,  220,  220,  220,  220,  220,  220,  220,  220,
-      220,  220
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221,  221,  221,  221,  221,  221,  221,  221,  221,
+      221,  221
     } ;
 
 /* The intent behind this definition is that it'll catch
@@ -794,8 +794,6 @@ static const flex_int16_t yy_chk[363] =
 #define yymore() yymore_used_but_not_detected
 #define YY_MORE_ADJ 0
 #define YY_RESTORE_YY_MORE_OFFSET
-#line 1 "smarts.ll"
-#line 9 "smarts.ll"
 
 //
 //  Copyright (C) 2003-2018 Greg Landrum and Rational Discovery LLC
@@ -820,7 +818,10 @@ extern "C" int fileno(FILE*);
 
 using namespace RDKit;
 
-//static PeriodicTable * gl_ptab = PeriodicTable::getTable();
+// This will be called every time we construct a token an will allow us to track
+// the position of the current token.
+#undef YY_USER_ACTION
+#define YY_USER_ACTION current_token_position += yyleng;
 
 #define YY_FATAL_ERROR(msg) smarts_lexer_error(msg)
 
@@ -839,43 +840,39 @@ size_t setup_smarts_string(const std::string &text,yyscan_t yyscanner){
   /* Get memory for full buffer, including space for trailing EOB's. */
   n = _yybytes_len + 2;
   buf = (char *) yysmarts_alloc(n ,yyscanner );
-  if ( ! buf )
+  if ( ! buf ) {
     smarts_lexer_error( "out of dynamic memory in yysmarts__scan_bytes()" );
+  }
 
   // ltrim
 
   for(start = 0 ; start < _yybytes_len; ++start) {
-    if (yybytes[start] > 32) break;
+    if (yybytes[start] > 32) { break; }
   }
   for(end = _yybytes_len ; end > start; --end) {
-    if (yybytes[end] > 32) break;
+    if (yybytes[end] > 32) { break; }
   }
 
   _yybytes_len = end-start+1;
   n = _yybytes_len + 2;
   memcpy(buf, yybytes+start, _yybytes_len);
 
-
   buf[_yybytes_len] = buf[_yybytes_len+1] = YY_END_OF_BUFFER_CHAR;
 
   b = yysmarts__scan_buffer(buf,n ,yyscanner);
-  if ( ! b )
+  if ( ! b ) {
     smarts_lexer_error( "bad buffer in yysmarts__scan_bytes()" );
+  }
 
   /* It's okay to grow etc. this buffer, and we should throw it
    * away when we're done.
    */
   b->yy_is_our_buffer = 1;
 
-
   POSTCONDITION(b,"invalid buffer");
   return start;
 
 }
-
-#line 876 "/localhome/glandrum/RDKit_git/Code/GraphMol/SmilesParse/lex.yysmarts.cpp"
-
-#line 878 "/localhome/glandrum/RDKit_git/Code/GraphMol/SmilesParse/lex.yysmarts.cpp"
 
 #define INITIAL 0
 #define IN_ATOM_STATE 1
@@ -1158,20 +1155,13 @@ YY_DECL
 		}
 
 	{
-#line 91 "smarts.ll"
 
-
-
-#line 95 "smarts.ll"
   if (start_token)
     {
       int t = start_token;
       start_token = 0;
       return t;
     }
-
-
-#line 1174 "/localhome/glandrum/RDKit_git/Code/GraphMol/SmilesParse/lex.yysmarts.cpp"
 
 	while ( /*CONSTCOND*/1 )		/* loops until end-of-file is reached */
 		{
@@ -1198,13 +1188,13 @@ yy_match:
 			while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 				{
 				yy_current_state = (int) yy_def[yy_current_state];
-				if ( yy_current_state >= 221 )
+				if ( yy_current_state >= 222 )
 					yy_c = yy_meta[yy_c];
 				}
 			yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
 			++yy_cp;
 			}
-		while ( yy_current_state != 220 );
+		while ( yy_current_state != 221 );
 		yy_cp = yyg->yy_last_accepting_cpos;
 		yy_current_state = yyg->yy_last_accepting_state;
 
@@ -1226,252 +1216,140 @@ do_action:	/* This label is used only to access EOF actions. */
 
 case 1:
 YY_RULE_SETUP
-#line 103 "smarts.ll"
 { yylval->chiraltype = Atom::ChiralType::CHI_TETRAHEDRAL; return CHI_CLASS_TOKEN; }
 	YY_BREAK
 case 2:
 YY_RULE_SETUP
-#line 104 "smarts.ll"
 { yylval->chiraltype = Atom::ChiralType::CHI_ALLENE; return CHI_CLASS_TOKEN; }
 	YY_BREAK
 case 3:
 YY_RULE_SETUP
-#line 105 "smarts.ll"
 { yylval->chiraltype = Atom::ChiralType::CHI_SQUAREPLANAR; return CHI_CLASS_TOKEN; }
 	YY_BREAK
 case 4:
 YY_RULE_SETUP
-#line 106 "smarts.ll"
 { yylval->chiraltype = Atom::ChiralType::CHI_TRIGONALBIPYRAMIDAL; return CHI_CLASS_TOKEN; }
 	YY_BREAK
 case 5:
 YY_RULE_SETUP
-#line 107 "smarts.ll"
 { yylval->chiraltype = Atom::ChiralType::CHI_OCTAHEDRAL; return CHI_CLASS_TOKEN; }
 	YY_BREAK
 case 6:
 YY_RULE_SETUP
-#line 109 "smarts.ll"
 { return AT_TOKEN; }
 	YY_BREAK
 case 7:
-#line 113 "smarts.ll"
 case 8:
-#line 114 "smarts.ll"
 case 9:
-#line 115 "smarts.ll"
 case 10:
-#line 116 "smarts.ll"
 case 11:
-#line 117 "smarts.ll"
 case 12:
-#line 118 "smarts.ll"
 case 13:
-#line 119 "smarts.ll"
 case 14:
-#line 120 "smarts.ll"
 case 15:
-#line 121 "smarts.ll"
 case 16:
-#line 122 "smarts.ll"
 case 17:
-#line 123 "smarts.ll"
 case 18:
-#line 124 "smarts.ll"
 case 19:
-#line 125 "smarts.ll"
 case 20:
-#line 126 "smarts.ll"
 case 21:
-#line 127 "smarts.ll"
 case 22:
-#line 128 "smarts.ll"
 case 23:
-#line 129 "smarts.ll"
 case 24:
-#line 130 "smarts.ll"
 case 25:
-#line 131 "smarts.ll"
 case 26:
-#line 132 "smarts.ll"
 case 27:
-#line 133 "smarts.ll"
 case 28:
-#line 134 "smarts.ll"
 case 29:
-#line 135 "smarts.ll"
 case 30:
-#line 136 "smarts.ll"
 case 31:
-#line 137 "smarts.ll"
 case 32:
-#line 138 "smarts.ll"
 case 33:
-#line 139 "smarts.ll"
 case 34:
-#line 140 "smarts.ll"
 case 35:
-#line 141 "smarts.ll"
 case 36:
-#line 142 "smarts.ll"
 case 37:
-#line 143 "smarts.ll"
 case 38:
-#line 144 "smarts.ll"
 case 39:
-#line 145 "smarts.ll"
 case 40:
-#line 146 "smarts.ll"
 case 41:
-#line 147 "smarts.ll"
 case 42:
-#line 148 "smarts.ll"
 case 43:
-#line 149 "smarts.ll"
 case 44:
-#line 150 "smarts.ll"
 case 45:
-#line 151 "smarts.ll"
 case 46:
-#line 152 "smarts.ll"
 case 47:
-#line 153 "smarts.ll"
 case 48:
-#line 154 "smarts.ll"
 case 49:
-#line 155 "smarts.ll"
 case 50:
-#line 156 "smarts.ll"
 case 51:
-#line 157 "smarts.ll"
 case 52:
-#line 158 "smarts.ll"
 case 53:
-#line 159 "smarts.ll"
 case 54:
-#line 160 "smarts.ll"
 case 55:
-#line 161 "smarts.ll"
 case 56:
-#line 162 "smarts.ll"
 case 57:
-#line 163 "smarts.ll"
 case 58:
-#line 164 "smarts.ll"
 case 59:
-#line 165 "smarts.ll"
 case 60:
-#line 166 "smarts.ll"
 case 61:
-#line 167 "smarts.ll"
 case 62:
-#line 168 "smarts.ll"
 case 63:
-#line 169 "smarts.ll"
 case 64:
-#line 170 "smarts.ll"
 case 65:
-#line 171 "smarts.ll"
 case 66:
-#line 172 "smarts.ll"
 case 67:
-#line 173 "smarts.ll"
 case 68:
-#line 174 "smarts.ll"
 case 69:
-#line 175 "smarts.ll"
 case 70:
-#line 176 "smarts.ll"
 case 71:
-#line 177 "smarts.ll"
 case 72:
-#line 178 "smarts.ll"
 case 73:
-#line 179 "smarts.ll"
 case 74:
-#line 180 "smarts.ll"
 case 75:
-#line 181 "smarts.ll"
 case 76:
-#line 182 "smarts.ll"
 case 77:
-#line 183 "smarts.ll"
 case 78:
-#line 184 "smarts.ll"
 case 79:
-#line 185 "smarts.ll"
 case 80:
-#line 186 "smarts.ll"
 case 81:
-#line 187 "smarts.ll"
 case 82:
-#line 188 "smarts.ll"
 case 83:
-#line 189 "smarts.ll"
 case 84:
-#line 190 "smarts.ll"
 case 85:
-#line 191 "smarts.ll"
 case 86:
-#line 192 "smarts.ll"
 case 87:
-#line 193 "smarts.ll"
 case 88:
-#line 194 "smarts.ll"
 case 89:
-#line 195 "smarts.ll"
 case 90:
-#line 196 "smarts.ll"
 case 91:
-#line 197 "smarts.ll"
 case 92:
-#line 198 "smarts.ll"
 case 93:
-#line 199 "smarts.ll"
 case 94:
-#line 200 "smarts.ll"
 case 95:
-#line 201 "smarts.ll"
 case 96:
-#line 202 "smarts.ll"
 case 97:
-#line 203 "smarts.ll"
 case 98:
-#line 204 "smarts.ll"
 case 99:
-#line 205 "smarts.ll"
 case 100:
-#line 206 "smarts.ll"
 case 101:
-#line 207 "smarts.ll"
 case 102:
-#line 208 "smarts.ll"
 case 103:
-#line 209 "smarts.ll"
 case 104:
-#line 210 "smarts.ll"
 case 105:
-#line 211 "smarts.ll"
 case 106:
-#line 212 "smarts.ll"
 case 107:
-#line 213 "smarts.ll"
 case 108:
-#line 214 "smarts.ll"
 case 109:
-#line 215 "smarts.ll"
 case 110:
-#line 216 "smarts.ll"
 case 111:
 YY_RULE_SETUP
-#line 216 "smarts.ll"
 {   yylval->atom = new QueryAtom( PeriodicTable::getTable()->getAtomicNumber( yytext ) );
 				return ATOM_TOKEN;
 			}
 	YY_BREAK
 case 112:
 YY_RULE_SETUP
-#line 219 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomExplicitDegreeQuery(1));
@@ -1480,7 +1358,6 @@ YY_RULE_SETUP
 	YY_BREAK
 case 113:
 YY_RULE_SETUP
-#line 224 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomNonHydrogenDegreeQuery(1));
@@ -1489,7 +1366,6 @@ YY_RULE_SETUP
 	YY_BREAK
 case 114:
 YY_RULE_SETUP
-#line 230 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomTotalDegreeQuery(1));
@@ -1498,7 +1374,6 @@ YY_RULE_SETUP
 	YY_BREAK
 case 115:
 YY_RULE_SETUP
-#line 236 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHasRingBondQuery());
@@ -1507,7 +1382,6 @@ YY_RULE_SETUP
 	YY_BREAK
 case 116:
 YY_RULE_SETUP
-#line 242 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomTotalValenceQuery(1));
@@ -1516,7 +1390,6 @@ YY_RULE_SETUP
 	YY_BREAK
 case 117:
 YY_RULE_SETUP
-#line 248 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHasHeteroatomNbrsQuery());
@@ -1525,7 +1398,6 @@ YY_RULE_SETUP
 	YY_BREAK
 case 118:
 YY_RULE_SETUP
-#line 254 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHasAliphaticHeteroatomNbrsQuery());
@@ -1534,7 +1406,6 @@ YY_RULE_SETUP
 	YY_BREAK
 case 119:
 YY_RULE_SETUP
-#line 260 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
         yylval->atom->setQuery(makeAtomHasImplicitHQuery());
@@ -1543,7 +1414,6 @@ YY_RULE_SETUP
 	YY_BREAK
 case 120:
 YY_RULE_SETUP
-#line 266 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(new AtomRingQuery(-1));
@@ -1552,130 +1422,114 @@ YY_RULE_SETUP
 	YY_BREAK
 case 121:
 YY_RULE_SETUP
-#line 272 "smarts.ll"
+{
+	yylval->atom = new QueryAtom();
+	yylval->atom->setQuery(makeAtomInRingQuery());
+	return MIN_RINGSIZE_ATOM_QUERY_TOKEN;
+}
+	YY_BREAK
+case 122:
+YY_RULE_SETUP
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomInRingQuery());
 	return RINGSIZE_ATOM_QUERY_TOKEN;
 }
 	YY_BREAK
-case 122:
-YY_RULE_SETUP
-#line 278 "smarts.ll"
-{  return H_TOKEN;  }
-	YY_BREAK
 case 123:
 YY_RULE_SETUP
-#line 281 "smarts.ll"
-{  yylval->ival = 5;  return ORGANIC_ATOM_TOKEN;  }
+{  return H_TOKEN;  }
 	YY_BREAK
 case 124:
 YY_RULE_SETUP
-#line 283 "smarts.ll"
-{  yylval->ival = 6;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 5;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 125:
 YY_RULE_SETUP
-#line 285 "smarts.ll"
-{  yylval->ival = 7;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 6;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 126:
 YY_RULE_SETUP
-#line 287 "smarts.ll"
-{  yylval->ival = 8;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 7;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 127:
 YY_RULE_SETUP
-#line 289 "smarts.ll"
-{  yylval->ival = 9;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 8;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 128:
 YY_RULE_SETUP
-#line 291 "smarts.ll"
-{  yylval->ival = 15;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 9;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 129:
 YY_RULE_SETUP
-#line 293 "smarts.ll"
-{  yylval->ival = 16;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 15;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 130:
 YY_RULE_SETUP
-#line 295 "smarts.ll"
-{  yylval->ival = 17;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 16;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 131:
 YY_RULE_SETUP
-#line 297 "smarts.ll"
-{  yylval->ival = 35;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 17;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 132:
 YY_RULE_SETUP
-#line 299 "smarts.ll"
-{  yylval->ival = 53;  return ORGANIC_ATOM_TOKEN;  }
+{  yylval->ival = 35;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 133:
 YY_RULE_SETUP
-#line 302 "smarts.ll"
-{  yylval->ival = 5;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 53;  return ORGANIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 134:
 YY_RULE_SETUP
-#line 304 "smarts.ll"
-{  yylval->ival = 6;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 5;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 135:
 YY_RULE_SETUP
-#line 306 "smarts.ll"
-{  yylval->ival = 7;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 6;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 136:
 YY_RULE_SETUP
-#line 308 "smarts.ll"
-{  yylval->ival = 8;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 7;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 137:
 YY_RULE_SETUP
-#line 310 "smarts.ll"
-{  yylval->ival = 15;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 8;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 138:
 YY_RULE_SETUP
-#line 312 "smarts.ll"
-{  yylval->ival = 16;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 15;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 139:
 YY_RULE_SETUP
-#line 314 "smarts.ll"
-{  yylval->ival = 14;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 16;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 140:
 YY_RULE_SETUP
-#line 316 "smarts.ll"
-{  yylval->ival = 33;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 14;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 141:
 YY_RULE_SETUP
-#line 318 "smarts.ll"
-{  yylval->ival = 34;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 33;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 142:
 YY_RULE_SETUP
-#line 320 "smarts.ll"
-{  yylval->ival = 52;  return AROMATIC_ATOM_TOKEN;  }
+{  yylval->ival = 34;  return AROMATIC_ATOM_TOKEN;  }
 	YY_BREAK
 case 143:
 YY_RULE_SETUP
-#line 324 "smarts.ll"
+{  yylval->ival = 52;  return AROMATIC_ATOM_TOKEN;  }
+	YY_BREAK
+case 144:
+YY_RULE_SETUP
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomNullQuery());
 	return SIMPLE_ATOM_QUERY_TOKEN;
 }
 	YY_BREAK
-case 144:
+case 145:
 YY_RULE_SETUP
-#line 330 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomAromaticQuery());
@@ -1683,136 +1537,114 @@ YY_RULE_SETUP
 	return SIMPLE_ATOM_QUERY_TOKEN;
 }
 	YY_BREAK
-case 145:
+case 146:
 YY_RULE_SETUP
-#line 337 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomAliphaticQuery());
 	return SIMPLE_ATOM_QUERY_TOKEN;
 }
 	YY_BREAK
-case 146:
-YY_RULE_SETUP
-#line 344 "smarts.ll"
-{ return COLON_TOKEN; }
-	YY_BREAK
 case 147:
 YY_RULE_SETUP
-#line 346 "smarts.ll"
-{ return UNDERSCORE_TOKEN; }
+{ return COLON_TOKEN; }
 	YY_BREAK
 case 148:
 YY_RULE_SETUP
-#line 348 "smarts.ll"
-{ return HASH_TOKEN; }
+{ return UNDERSCORE_TOKEN; }
 	YY_BREAK
 case 149:
 YY_RULE_SETUP
-#line 350 "smarts.ll"
+{ return HASH_TOKEN; }
+	YY_BREAK
+case 150:
+YY_RULE_SETUP
 { yylval->bond = new QueryBond(Bond::DOUBLE);
 	yylval->bond->setQuery(makeBondOrderEqualsQuery(Bond::DOUBLE));
 	return BOND_TOKEN;  }
 	YY_BREAK
-case 150:
+case 151:
 YY_RULE_SETUP
-#line 354 "smarts.ll"
 { yylval->bond = new QueryBond();
 	yylval->bond->setQuery(makeBondNullQuery());
 	return BOND_TOKEN;  }
 	YY_BREAK
-case 151:
+case 152:
 YY_RULE_SETUP
-#line 358 "smarts.ll"
 { yylval->bond = new QueryBond(Bond::QUADRUPLE);
 	yylval->bond->setQuery(makeBondOrderEqualsQuery(Bond::QUADRUPLE));
     return BOND_TOKEN; }
 	YY_BREAK
-case 152:
+case 153:
 YY_RULE_SETUP
-#line 362 "smarts.ll"
 { yylval->bond = new QueryBond(Bond::SINGLE);
 	yylval->bond->setBondDir(Bond::ENDDOWNRIGHT);
 	yylval->bond->setQuery(makeSingleOrAromaticBondQuery());
 	return BOND_TOKEN;  }
 	YY_BREAK
-case 153:
+case 154:
 YY_RULE_SETUP
-#line 366 "smarts.ll"
 { yylval->bond = new QueryBond(Bond::SINGLE);
 	yylval->bond->setBondDir(Bond::ENDUPRIGHT);
 	yylval->bond->setQuery(makeSingleOrAromaticBondQuery());
 	return BOND_TOKEN;  }
 	YY_BREAK
-case 154:
+case 155:
 YY_RULE_SETUP
-#line 370 "smarts.ll"
 {
     yylval->bond = new QueryBond(Bond::DATIVER);
     return BOND_TOKEN;
 }
 	YY_BREAK
-case 155:
+case 156:
 YY_RULE_SETUP
-#line 374 "smarts.ll"
 {
     yylval->bond = new QueryBond(Bond::DATIVEL);
     return BOND_TOKEN;
 }
 	YY_BREAK
-case 156:
-YY_RULE_SETUP
-#line 379 "smarts.ll"
-{ return MINUS_TOKEN; }
-	YY_BREAK
 case 157:
 YY_RULE_SETUP
-#line 381 "smarts.ll"
-{ return PLUS_TOKEN; }
+{ return MINUS_TOKEN; }
 	YY_BREAK
 case 158:
 YY_RULE_SETUP
-#line 383 "smarts.ll"
-{ yy_push_state(IN_RECURSION_STATE,yyscanner); return BEGIN_RECURSE; }
+{ return PLUS_TOKEN; }
 	YY_BREAK
 case 159:
 YY_RULE_SETUP
-#line 385 "smarts.ll"
-{ yy_push_state(IN_BRANCH_STATE,yyscanner); return GROUP_OPEN_TOKEN; }
+{ yy_push_state(IN_RECURSION_STATE,yyscanner); return BEGIN_RECURSE; }
 	YY_BREAK
 case 160:
 YY_RULE_SETUP
-#line 386 "smarts.ll"
-{ yy_pop_state(yyscanner); return GROUP_CLOSE_TOKEN; }
+{ yy_push_state(IN_BRANCH_STATE,yyscanner); return GROUP_OPEN_TOKEN; }
 	YY_BREAK
 case 161:
 YY_RULE_SETUP
-#line 387 "smarts.ll"
-{ yy_pop_state(yyscanner); return END_RECURSE; }
+{ yy_pop_state(yyscanner); return GROUP_CLOSE_TOKEN; }
 	YY_BREAK
 case 162:
 YY_RULE_SETUP
-#line 389 "smarts.ll"
-{ return RANGE_OPEN_TOKEN; }
+{ yy_pop_state(yyscanner); return END_RECURSE; }
 	YY_BREAK
 case 163:
 YY_RULE_SETUP
-#line 390 "smarts.ll"
-{ return RANGE_CLOSE_TOKEN; }
+{ return RANGE_OPEN_TOKEN; }
 	YY_BREAK
 case 164:
 YY_RULE_SETUP
-#line 394 "smarts.ll"
-{ yy_push_state(IN_ATOM_STATE,yyscanner); return ATOM_OPEN_TOKEN; }
+{ return RANGE_CLOSE_TOKEN; }
 	YY_BREAK
 case 165:
 YY_RULE_SETUP
-#line 395 "smarts.ll"
-{ yy_pop_state(yyscanner); return ATOM_CLOSE_TOKEN; }
+{ yy_push_state(IN_ATOM_STATE,yyscanner); return ATOM_OPEN_TOKEN; }
 	YY_BREAK
 case 166:
 YY_RULE_SETUP
-#line 396 "smarts.ll"
+{ yy_pop_state(yyscanner); return ATOM_CLOSE_TOKEN; }
+	YY_BREAK
+case 167:
+YY_RULE_SETUP
 { /* FIX: ???
                            This rule is here because otherwise recursive SMARTS queries like:
 	                   [$(C(=O)[O,N])] lex improperly (no ATOM_CLOSE token is returned).
@@ -1822,124 +1654,105 @@ YY_RULE_SETUP
 			  */
                           return ATOM_CLOSE_TOKEN; }
 	YY_BREAK
-case 167:
-YY_RULE_SETUP
-#line 405 "smarts.ll"
-{ return SEPARATOR_TOKEN; }
-	YY_BREAK
 case 168:
 YY_RULE_SETUP
-#line 407 "smarts.ll"
-{ return PERCENT_TOKEN; }
+{ return SEPARATOR_TOKEN; }
 	YY_BREAK
 case 169:
 YY_RULE_SETUP
-#line 409 "smarts.ll"
-{ yylval->ival = 0;  return ZERO_TOKEN; }
+{ return PERCENT_TOKEN; }
 	YY_BREAK
 case 170:
 YY_RULE_SETUP
-#line 410 "smarts.ll"
-{ yylval->ival = yytext[0]-'0';  return NONZERO_DIGIT_TOKEN; }
+{ yylval->ival = 0;  return ZERO_TOKEN; }
 	YY_BREAK
 case 171:
 YY_RULE_SETUP
-#line 412 "smarts.ll"
-{ return NOT_TOKEN; }
+{ yylval->ival = yytext[0]-'0';  return NONZERO_DIGIT_TOKEN; }
 	YY_BREAK
 case 172:
 YY_RULE_SETUP
-#line 414 "smarts.ll"
-{ return SEMI_TOKEN; }
+{ return NOT_TOKEN; }
 	YY_BREAK
 case 173:
 YY_RULE_SETUP
-#line 416 "smarts.ll"
-{ return AND_TOKEN; }
+{ return SEMI_TOKEN; }
 	YY_BREAK
 case 174:
 YY_RULE_SETUP
-#line 418 "smarts.ll"
-{ return OR_TOKEN; }
+{ return AND_TOKEN; }
 	YY_BREAK
 case 175:
 YY_RULE_SETUP
-#line 420 "smarts.ll"
+{ return OR_TOKEN; }
+	YY_BREAK
+case 176:
+YY_RULE_SETUP
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHybridizationQuery(Atom::S));
 	return HYB_TOKEN;
 }
 	YY_BREAK
-case 176:
+case 177:
 YY_RULE_SETUP
-#line 426 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHybridizationQuery(Atom::SP));
 	return HYB_TOKEN;
 }
 	YY_BREAK
-case 177:
+case 178:
 YY_RULE_SETUP
-#line 432 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHybridizationQuery(Atom::SP2));
 	return HYB_TOKEN;
 }
 	YY_BREAK
-case 178:
+case 179:
 YY_RULE_SETUP
-#line 438 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHybridizationQuery(Atom::SP3));
 	return HYB_TOKEN;
 }
 	YY_BREAK
-case 179:
+case 180:
 YY_RULE_SETUP
-#line 443 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHybridizationQuery(Atom::SP3D));
 	return HYB_TOKEN;
 }
 	YY_BREAK
-case 180:
+case 181:
 YY_RULE_SETUP
-#line 448 "smarts.ll"
 {
 	yylval->atom = new QueryAtom();
 	yylval->atom->setQuery(makeAtomHybridizationQuery(Atom::SP3D2));
 	return HYB_TOKEN;
 }
 	YY_BREAK
-case 181:
-/* rule 181 can match eol */
+case 182:
+/* rule 182 can match eol */
 YY_RULE_SETUP
-#line 453 "smarts.ll"
 return EOS_TOKEN;
 	YY_BREAK
 case YY_STATE_EOF(INITIAL):
 case YY_STATE_EOF(IN_ATOM_STATE):
 case YY_STATE_EOF(IN_BRANCH_STATE):
 case YY_STATE_EOF(IN_RECURSION_STATE):
-#line 455 "smarts.ll"
 { return EOS_TOKEN; }
-	YY_BREAK
-case 182:
-YY_RULE_SETUP
-#line 456 "smarts.ll"
-return yytext[0];
 	YY_BREAK
 case 183:
 YY_RULE_SETUP
-#line 458 "smarts.ll"
+return BAD_CHARACTER;
+	YY_BREAK
+case 184:
+YY_RULE_SETUP
 YY_FATAL_ERROR( "flex scanner jammed" );
 	YY_BREAK
-#line 1940 "/localhome/glandrum/RDKit_git/Code/GraphMol/SmilesParse/lex.yysmarts.cpp"
 
 	case YY_END_OF_BUFFER:
 		{
@@ -2154,7 +1967,7 @@ static int yy_get_next_buffer (yyscan_t yyscanner)
 				}
 			else
 				/* Can't grow it, we don't own it. */
-				b->yy_ch_buf = nullptr;
+				b->yy_ch_buf = NULL;
 
 			if ( ! b->yy_ch_buf )
 				YY_FATAL_ERROR(
@@ -2237,7 +2050,7 @@ static int yy_get_next_buffer (yyscan_t yyscanner)
 		while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 			{
 			yy_current_state = (int) yy_def[yy_current_state];
-			if ( yy_current_state >= 221 )
+			if ( yy_current_state >= 222 )
 				yy_c = yy_meta[yy_c];
 			}
 		yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
@@ -2266,11 +2079,11 @@ static int yy_get_next_buffer (yyscan_t yyscanner)
 	while ( yy_chk[yy_base[yy_current_state] + yy_c] != yy_current_state )
 		{
 		yy_current_state = (int) yy_def[yy_current_state];
-		if ( yy_current_state >= 221 )
+		if ( yy_current_state >= 222 )
 			yy_c = yy_meta[yy_c];
 		}
 	yy_current_state = yy_nxt[yy_base[yy_current_state] + yy_c];
-	yy_is_jam = (yy_current_state == 220);
+	yy_is_jam = (yy_current_state == 221);
 
 	(void)yyg;
 	return yy_is_jam ? 0 : yy_current_state;
@@ -2499,7 +2312,7 @@ static void yy_load_buffer_state  (yyscan_t yyscanner)
 		return;
 
 	if ( b == YY_CURRENT_BUFFER ) /* Not sure if we should pop here. */
-		YY_CURRENT_BUFFER_LVALUE = (YY_BUFFER_STATE) nullptr;
+		YY_CURRENT_BUFFER_LVALUE = (YY_BUFFER_STATE) 0;
 
 	if ( b->yy_is_our_buffer )
 		yyfree( (void *) b->yy_ch_buf , yyscanner );
@@ -2573,7 +2386,7 @@ static void yy_load_buffer_state  (yyscan_t yyscanner)
 void yypush_buffer_state (YY_BUFFER_STATE new_buffer , yyscan_t yyscanner)
 {
     struct yyguts_t * yyg = (struct yyguts_t*)yyscanner;
-	if (new_buffer == nullptr)
+	if (new_buffer == NULL)
 		return;
 
 	yyensure_buffer_stack(yyscanner);
@@ -2608,7 +2421,7 @@ void yypop_buffer_state (yyscan_t yyscanner)
 		return;
 
 	yy_delete_buffer(YY_CURRENT_BUFFER , yyscanner);
-	YY_CURRENT_BUFFER_LVALUE = nullptr;
+	YY_CURRENT_BUFFER_LVALUE = NULL;
 	if (yyg->yy_buffer_stack_top > 0)
 		--yyg->yy_buffer_stack_top;
 
@@ -2679,7 +2492,7 @@ YY_BUFFER_STATE yy_scan_buffer  (char * base, yy_size_t  size , yyscan_t yyscann
 	     base[size-2] != YY_END_OF_BUFFER_CHAR ||
 	     base[size-1] != YY_END_OF_BUFFER_CHAR )
 		/* They forgot to leave room for the EOB's. */
-		return nullptr;
+		return NULL;
 
 	b = (YY_BUFFER_STATE) yyalloc( sizeof( struct yy_buffer_state ) , yyscanner );
 	if ( ! b )
@@ -2688,7 +2501,7 @@ YY_BUFFER_STATE yy_scan_buffer  (char * base, yy_size_t  size , yyscan_t yyscann
 	b->yy_buf_size = (int) (size - 2);	/* "- 2" to take care of EOB's */
 	b->yy_buf_pos = b->yy_ch_buf = base;
 	b->yy_is_our_buffer = 0;
-	b->yy_input_file = nullptr;
+	b->yy_input_file = NULL;
 	b->yy_n_chars = b->yy_buf_size;
 	b->yy_is_interactive = 0;
 	b->yy_at_bol = 1;
@@ -2987,14 +2800,14 @@ void yyset_lval (YYSTYPE *  yylval_param , yyscan_t yyscanner)
  */
 int yylex_init(yyscan_t* ptr_yy_globals)
 {
-    if (ptr_yy_globals == nullptr){
+    if (ptr_yy_globals == NULL){
         errno = EINVAL;
         return 1;
     }
 
-    *ptr_yy_globals = (yyscan_t) yyalloc ( sizeof( struct yyguts_t ), nullptr );
+    *ptr_yy_globals = (yyscan_t) yyalloc ( sizeof( struct yyguts_t ), NULL );
 
-    if (*ptr_yy_globals == nullptr){
+    if (*ptr_yy_globals == NULL){
         errno = ENOMEM;
         return 1;
     }
@@ -3018,14 +2831,14 @@ int yylex_init_extra( YY_EXTRA_TYPE yy_user_defined, yyscan_t* ptr_yy_globals )
 
     yyset_extra (yy_user_defined, &dummy_yyguts);
 
-    if (ptr_yy_globals == nullptr){
+    if (ptr_yy_globals == NULL){
         errno = EINVAL;
         return 1;
     }
 
     *ptr_yy_globals = (yyscan_t) yyalloc ( sizeof( struct yyguts_t ), &dummy_yyguts );
 
-    if (*ptr_yy_globals == nullptr){
+    if (*ptr_yy_globals == NULL){
         errno = ENOMEM;
         return 1;
     }
@@ -3046,24 +2859,24 @@ static int yy_init_globals (yyscan_t yyscanner)
      * This function is called from yylex_destroy(), so don't allocate here.
      */
 
-    yyg->yy_buffer_stack = nullptr;
+    yyg->yy_buffer_stack = NULL;
     yyg->yy_buffer_stack_top = 0;
     yyg->yy_buffer_stack_max = 0;
-    yyg->yy_c_buf_p = nullptr;
+    yyg->yy_c_buf_p = NULL;
     yyg->yy_init = 0;
     yyg->yy_start = 0;
 
     yyg->yy_start_stack_ptr = 0;
     yyg->yy_start_stack_depth = 0;
-    yyg->yy_start_stack =  nullptr;
+    yyg->yy_start_stack =  NULL;
 
 /* Defined in main.c */
 #ifdef YY_STDINIT
     yyin = stdin;
     yyout = stdout;
 #else
-    yyin = nullptr;
-    yyout = nullptr;
+    yyin = NULL;
+    yyout = NULL;
 #endif
 
     /* For future reference: Set errno on error, since we are called by
@@ -3080,17 +2893,17 @@ int yylex_destroy  (yyscan_t yyscanner)
     /* Pop the buffer stack, destroying each element. */
 	while(YY_CURRENT_BUFFER){
 		yy_delete_buffer( YY_CURRENT_BUFFER , yyscanner );
-		YY_CURRENT_BUFFER_LVALUE = nullptr;
+		YY_CURRENT_BUFFER_LVALUE = NULL;
 		yypop_buffer_state(yyscanner);
 	}
 
 	/* Destroy the stack itself. */
 	yyfree(yyg->yy_buffer_stack , yyscanner);
-	yyg->yy_buffer_stack = nullptr;
+	yyg->yy_buffer_stack = NULL;
 
     /* Destroy the start condition stack. */
         yyfree( yyg->yy_start_stack , yyscanner );
-        yyg->yy_start_stack = nullptr;
+        yyg->yy_start_stack = NULL;
 
     /* Reset the globals. This is important in a non-reentrant scanner so the next time
      * yylex() is called, initialization will occur. */
@@ -3098,7 +2911,7 @@ int yylex_destroy  (yyscan_t yyscanner)
 
     /* Destroy the main struct (reentrant only). */
     yyfree ( yyscanner , yyscanner );
-    yyscanner = nullptr;
+    yyscanner = NULL;
     return 0;
 }
 
@@ -3159,9 +2972,6 @@ void yyfree (void * ptr , yyscan_t yyscanner)
 }
 
 #define YYTABLES_NAME "yytables"
-
-#line 458 "smarts.ll"
-
 
 #undef yysmarts_wrap
 int yysmarts_wrap( void ) { return 1; }

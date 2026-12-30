@@ -40,6 +40,7 @@ RDKIT_SMILESPARSE_EXPORT void CloseMolRings(RDKit::RWMol *mol,
                                             bool toleratePartials);
 RDKIT_SMILESPARSE_EXPORT void SetUnspecifiedBondTypes(RDKit::RWMol *mol);
 RDKIT_SMILESPARSE_EXPORT void AdjustAtomChiralityFlags(RDKit::RWMol *mol);
+RDKIT_SMILESPARSE_EXPORT void FinishMol(RDKit::RWMol *mol);
 RDKIT_SMILESPARSE_EXPORT void CleanupAfterParsing(RDKit::RWMol *mol);
 RDKIT_SMILESPARSE_EXPORT void parseCXExtensions(
     RDKit::RWMol &mol, const std::string &extText,
@@ -70,7 +71,8 @@ constexpr auto _needsDetectAtomStereo = "_needsDetectAtomStereo";
 
 void printSyntaxErrorMessage(std::string_view input,
                              std::string_view err_message,
-                             unsigned int bad_token_position);
+                             unsigned int bad_token_position,
+                             std::string_view input_type);
 }  // namespace detail
 }  // namespace SmilesParseOps
 

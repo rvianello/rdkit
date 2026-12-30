@@ -1,12 +1,26 @@
-import unittest
+# Copyright (C) 2009-2026 Greg Landrum and other RDKit contributors
+#   All rights reserved.
+#
+#  This file is part of the RDKit.
+#  The contents are covered by the terms of the BSD license
+#  which is included in the file license.txt, found at the root
+#  of the RDKit source tree.
+
+import gc
 from os import environ
 from pathlib import Path
 import re
+import threading
+import unittest
 
-from rdkit import Chem, DataStructs, RDConfig
-from rdkit.Chem import AllChem, Descriptors
+import numpy as np
+
+from rdkit import rdBase
+from rdkit import Chem, DataStructs
+from rdkit.Chem import Descriptors
 from rdkit.Chem import rdMolDescriptors as rdMD
-from rdkit.Geometry import rdGeometry as rdG
+
+from rdkit.Chem import AllChem
 
 haveBCUT = hasattr(rdMD, 'BCUT2D')
 
@@ -468,6 +482,15 @@ class TestCase(unittest.TestCase):
     self.assertEqual(len(sa), 2)
     self.assertEqual(sorted(sa), [6, 9])
 
+  def testSAScore(self):
+    aspirin = Chem.MolFromSmiles('CC(=O)Oc1ccccc1C(=O)O')
+    self.assertAlmostEqual(rdMD.CalcSAScore(aspirin), 1.580040, 4)
+    # the new stereo perception finds a third, dependent, stereocenter here
+    trimethylcyclohexane = Chem.MolFromSmiles('C1CC(C)C(C)C(C)C1')
+    self.assertAlmostEqual(rdMD.CalcSAScore(trimethylcyclohexane), 3.031471, 4)
+    with self.assertRaises(ValueError):
+      rdMD.CalcSAScore(Chem.Mol())
+
   def testNumRotatableBonds(self):
     for s in [
         "C1CC1CC",
@@ -493,6 +516,130 @@ class TestCase(unittest.TestCase):
       self.assertEqual(v1, v4)
       self.assertEqual(v2, v5)
       self.assertEqual(v3, v6)
+
+  def _batchSmiles(self):
+    return [
+      'c1ccccc1C(=O)O', 'CCO', 'C1CC1CC', 'OC(=O)CCN', 'c1ccncc1Cl',
+      'CC(C)(C)OC(=O)N[C@@H](Cc1ccccc1)C(=O)O', 'C', 'O=S(=O)(N)c1ccccc1'
+    ]
+
+  def _batchMols(self):
+    return [Chem.MolFromSmiles(smi) for smi in self._batchSmiles()]
+
+  def testComputeProperties(self):
+    names = ['exactmw', 'tpsa', 'CrippenClogP', 'labuteASA', 'NumHBA', 'chi3v']
+    props = rdMD.Properties(names)
+    # computed on separate molecules so cached values can't leak into the batch
+    ref = np.array([list(props.ComputeProperties(m)) for m in self._batchMols()])
+    for numThreads in (1, 2, 4, 0, -1, 100):
+      res = props.ComputeProperties(self._batchMols(), numThreads=numThreads)
+      self.assertIsInstance(res, np.ndarray)
+      self.assertEqual(res.dtype, np.float64)
+      self.assertEqual(res.shape, (len(self._batchSmiles()), len(names)))
+      self.assertTrue(res.flags['C_CONTIGUOUS'])
+      np.testing.assert_array_equal(res, ref)
+
+    np.testing.assert_array_equal(props.ComputeProperties(tuple(self._batchMols())), ref)
+    np.testing.assert_array_equal(props.ComputeProperties(m for m in self._batchMols()), ref)
+
+    reversedProps = rdMD.Properties(list(reversed(names)))
+    np.testing.assert_array_equal(
+      reversedProps.ComputeProperties(self._batchMols(), numThreads=2), ref[:, ::-1])
+
+  def testComputePropertiesBatchEdgeCases(self):
+    names = ['NumHeavyAtoms', 'tpsa']
+    props = rdMD.Properties(names)
+    ref = np.array([list(props.ComputeProperties(m)) for m in self._batchMols()])
+
+    mols = self._batchMols()
+    res = props.ComputeProperties([None] + mols + [None], numThreads=4)
+    self.assertEqual(res.shape, (len(mols) + 2, len(names)))
+    self.assertTrue(np.isnan(res[0]).all())
+    self.assertTrue(np.isnan(res[-1]).all())
+    np.testing.assert_array_equal(res[1:-1], ref)
+
+    self.assertEqual(props.ComputeProperties([]).shape, (0, len(names)))
+    self.assertEqual(rdMD.Properties([]).ComputeProperties(mols).shape, (len(mols), 0))
+
+    res = props.ComputeProperties(self._batchMols() * 10, numThreads=4)
+    np.testing.assert_array_equal(res, np.tile(ref, (10, 1)))
+
+    with self.assertRaises(TypeError):
+      props.ComputeProperties(['CCO'])
+    # a single Mol goes to the single-molecule overload, not the batch one
+    np.testing.assert_array_equal(props.ComputeProperties(mols[0]), ref[0])
+
+    # any iterable is accepted, including a sequence with only __getitem__
+    class OldStyleSeq:
+
+      def __init__(self, items):
+        self._items = items
+
+      def __getitem__(self, i):
+        return self._items[i]
+
+    self.assertFalse(hasattr(OldStyleSeq, '__iter__'))
+    np.testing.assert_array_equal(props.ComputeProperties(OldStyleSeq(self._batchMols())), ref)
+
+    # non-iterable input is a TypeError
+    with self.assertRaises(TypeError):
+      props.ComputeProperties(42)
+    with self.assertRaises(TypeError):
+      props.ComputeProperties(None)
+
+    # failures in C++ calculators become NaN instead of raising
+    m = Chem.MolFromSmiles('CCO', sanitize=False)
+    hbdProps = rdMD.Properties(['NumHeavyAtoms', 'lipinskiHBD'])
+    with self.assertRaises(RuntimeError):
+      hbdProps.ComputeProperties(m)
+    res = hbdProps.ComputeProperties([m])
+    self.assertEqual(res[0, 0], 3)
+    self.assertTrue(np.isnan(res[0, 1]))
+
+  def testComputePropertiesBatchPythonProperty(self):
+
+    callerIds = []
+
+    class BatchTestNumAtoms(Descriptors.PropertyFunctor):
+
+      def __init__(self):
+        Descriptors.PropertyFunctor.__init__(self, 'BatchTestNumAtoms', '1.0.0')
+
+      def __call__(self, mol):
+        callerIds.append(threading.get_ident())
+        if mol.HasProp('_batchTestFail'):
+          raise ValueError('batch test failure')
+        return mol.GetNumAtoms()
+
+    rdMD.Properties.RegisterProperty(BatchTestNumAtoms())
+    props = rdMD.Properties(['BatchTestNumAtoms', 'exactmw'])
+    mols = self._batchMols()
+    ref = np.array([list(props.ComputeProperties(m)) for m in self._batchMols()])
+    callerIds.clear()
+    np.testing.assert_array_equal(props.ComputeProperties(mols, numThreads=4), ref)
+    # Python properties run on the calling thread whatever numThreads is
+    self.assertEqual(len(callerIds), len(mols))
+    self.assertEqual(set(callerIds), {threading.get_ident()})
+
+    mols[2].SetProp('_batchTestFail', '1')
+    with self.assertRaisesRegex(ValueError, 'batch test failure'):
+      props.ComputeProperties(mols, numThreads=4)
+
+    # mixed set: a failing C++ calculator gives NaN, the Python property is kept
+    mixed = rdMD.Properties(['BatchTestNumAtoms', 'lipinskiHBD'])
+    unsanitized = Chem.MolFromSmiles('CCO', sanitize=False)
+    for numThreads in (1, 4):
+      res = mixed.ComputeProperties([unsanitized], numThreads=numThreads)
+      self.assertEqual(res.shape, (1, 2))
+      self.assertEqual(res[0, 0], 3)
+      self.assertTrue(np.isnan(res[0, 1]))
+
+    # mixed set: a raising Python property still propagates past a failing C++ one
+    failing = self._batchMols()
+    failing[2].SetProp('_batchTestFail', '1')
+    failing.append(Chem.MolFromSmiles('CCO', sanitize=False))
+    with self.assertRaisesRegex(ValueError, 'batch test failure'):
+      mixed.ComputeProperties(failing, numThreads=4)
 
   def testProperties(self):
     props = rdMD.Properties()
@@ -521,6 +668,23 @@ class TestCase(unittest.TestCase):
     except KeyError:
       pass
 
+  def testPropertiesMatchCalculators(self):
+    # Each registered property must be wired to the calculator of the same name. chi2v and chi2n
+    # were registered against calcChi3v/calcChi3n; nothing compared the two APIs, so the two names
+    # silently returned the chi3 values.
+    names = ['chi%d%s' % (i, v) for i in range(5) for v in 'nv']
+    names += ['kappa1', 'kappa2', 'kappa3']
+    # A halogenated molecule keeps the n and v variants apart. On a plain hydrocarbon several of
+    # the chi values coincide, which is enough to hide a mis-registration.
+    m = Chem.MolFromSmiles('BrCC(CBr)CBr')
+    props = rdMD.Properties(names)
+    computed = dict(zip(props.GetPropertyNames(), props.ComputeProperties(m)))
+    for name in names:
+      calculator = getattr(rdMD, 'Calc' + name[0].upper() + name[1:])
+      self.assertAlmostEqual(computed[name], calculator(m), 10,
+                             'Properties["%s"] does not match Calc%s%s' %
+                             (name, name[0].upper(), name[1:]))
+
   def testPythonDescriptorFunctor(self):
 
     class NumAtoms(Descriptors.PropertyFunctor):
@@ -531,18 +695,22 @@ class TestCase(unittest.TestCase):
       def __call__(self, mol):
         return mol.GetNumAtoms()
 
+    m = Chem.MolFromSmiles("c1ccccc1")
     numAtoms = NumAtoms()
+    self.assertEqual(6, numAtoms(m))
+
     rdMD.Properties.RegisterProperty(numAtoms)
     props = rdMD.Properties(["CustomNumAtoms"])
+    self.assertTrue("CustomNumAtoms" in rdMD.Properties.GetAvailableProperties())
     self.assertEqual(1, props.ComputeProperties(Chem.MolFromSmiles("C"))[0])
 
-    self.assertTrue("CustomNumAtoms" in rdMD.Properties.GetAvailableProperties())
     # check memory
     del numAtoms
+    gc.collect()
+
     self.assertEqual(1, props.ComputeProperties(Chem.MolFromSmiles("C"))[0])
     self.assertTrue("CustomNumAtoms" in rdMD.Properties.GetAvailableProperties())
 
-    m = Chem.MolFromSmiles("c1ccccc1")
     properties = rdMD.Properties()
     for name, value in zip(properties.GetPropertyNames(), properties.ComputeProperties(m)):
       print(name, value)
@@ -594,6 +762,15 @@ class TestCase(unittest.TestCase):
     self.assertRaises(ValueError,
                       lambda: rdMD.GetMorganFingerprintAsBitVect(mol, 2, fromAtoms=[10]))
 
+  def testBitInfo(self):
+    m = Chem.MolFromSmiles('c1ccccc1CC1CC1')
+    bi = {}
+    _ = rdMD.GetMorganFingerprintAsBitVect(m, radius=2, bitInfo=bi)
+    self.assertTrue(872 in bi)
+    bi = {}
+    _ = rdMD.GetMorganFingerprintAsBitVect(m, radius=2, fromAtoms=[0, 1, 2], bitInfo=bi)
+    self.assertTrue(1066 in bi)
+
   def testCustomVSA(self):
     mol = Chem.MolFromSmiles("c1ccccc1O")
     peoe_vsa = rdMD.PEOE_VSA_(mol)
@@ -618,8 +795,10 @@ class TestCase(unittest.TestCase):
 
   def testGithub1761(self):
     mol = Chem.MolFromSmiles('CC(F)(Cl)C(F)(Cl)C')
-    self.assertRaises(OverflowError, lambda: rdMD.GetMorganFingerprint(mol, -1))
-    self.assertRaises(OverflowError, lambda: rdMD.GetHashedMorganFingerprint(mol, 0, -1))
+    # nanobind raises TypeError for negative unsigned int args; boost raised OverflowError
+    self.assertRaises((OverflowError, TypeError), lambda: rdMD.GetMorganFingerprint(mol, -1))
+    self.assertRaises((OverflowError, TypeError),
+                      lambda: rdMD.GetHashedMorganFingerprint(mol, 0, -1))
     self.assertRaises(ValueError, lambda: rdMD.GetHashedMorganFingerprint(mol, 0, 0))
 
   @unittest.skipIf(not haveBCUT, "BCUT descriptors not present")
@@ -699,7 +878,8 @@ class TestCase(unittest.TestCase):
       bcut2 = rdMD.BCUT2D(m, "property not existing on the atom")
       self.assertTrue(0, "Failed to handle not existing properties")
     except KeyError as e:
-      self.assertEqual(e.args, ("property not existing on the atom", ))
+      # nanobind wraps the key name with "Key Error: " prefix; boost does not
+      self.assertIn("property not existing on the atom", str(e))
 
     for atom in m.GetAtoms():
       atom.SetProp("bad_prop", "not a double")
@@ -730,46 +910,182 @@ class TestCase(unittest.TestCase):
     rdbase = environ["RDBASE"]
     fname1 = str(Path(rdbase) / 'Code' / 'GraphMol' / 'Descriptors' / 'test_data' / '1mup.pdb')
     mol1 = Chem.MolFromPDBFile(fname1, sanitize=False, removeHs=False)
-
+    radii1 = [Chem.GetPeriodicTable().GetRvdw(atom.GetAtomicNum()) for atom in mol1.GetAtoms()]
     # test default params
-    default = rdMD.DoubleCubicLatticeVolume(mol1, isProtein=True, includeLigand=False)
+    default = rdMD.DoubleCubicLatticeVolume(mol1, radii1, isProtein=True, includeLigand=False)
 
-    self.assertTrue(abs(default.GetSurfaceArea() - 8330.59) < 0.05)
-    self.assertTrue(abs(default.GetVolume() - 31789.6) < 0.05)
-    self.assertTrue(abs(default.GetVDWVolume() - 15355.3) < 0.05)
-    self.assertTrue(abs(default.GetCompactness() - 1.7166) < 0.05)
-    self.assertTrue(abs(default.GetPackingDensity() - 0.48303) < 0.05)
+    self.assertTrue(abs(default.GetSurfaceArea() - 8306.62) < 0.05)
+    self.assertTrue(abs(default.GetPolarSurfaceArea() - 4652.19) < 0.05)
+    self.assertTrue(abs(default.GetPolarSurfaceArea(includeSandP=True) - 4673.9) < 0.05)
+    self.assertTrue(abs(default.GetVolume() - 29952.3) < 0.05)
+    self.assertTrue(abs(default.GetVDWVolume() - 13541.5) < 0.05)
+    self.assertTrue(abs(default.GetPolarVolume() - 17096) < 0.05)
+    self.assertTrue(abs(default.GetCompactness() - 1.78096) < 0.05)
+    self.assertTrue(abs(default.GetPackingDensity() - 0.452103) < 0.05)
 
     # test set depth and radius
-    depthrad = rdMD.DoubleCubicLatticeVolume(mol1, isProtein=True, includeLigand=False,
-                                             probeRadius=1.6, depth=6)
+    depthrad = rdMD.DoubleCubicLatticeVolume(mol1, radii1, isProtein=True, includeLigand=False,
+                                             probeRadius=1.6)
 
-    self.assertTrue(abs(depthrad.GetSurfaceArea() - 8186.06) < 0.05)
-    self.assertTrue(abs(depthrad.GetVolume() - 33464.5) < 0.05)
-    self.assertTrue(abs(depthrad.GetVDWVolume() - 15350.7) < 0.05)
-    self.assertTrue(abs(depthrad.GetCompactness() - 1.63005) < 0.05)
-    self.assertTrue(abs(depthrad.GetPackingDensity() - 0.458717) < 0.05)
+    self.assertTrue(abs(depthrad.GetSurfaceArea() - 8112.42) < 0.05)
+    self.assertTrue(abs(depthrad.GetPolarSurfaceArea() - 4656.8) < 0.05)
+    self.assertTrue(abs(depthrad.GetPolarSurfaceArea(includeSandP=True) - 4674.96) < 0.05)
+    self.assertTrue(abs(depthrad.GetVolume() - 31591) < 0.05)
+    self.assertTrue(abs(depthrad.GetVDWVolume() - 13541.5) < 0.05)
+    self.assertTrue(abs(depthrad.GetPolarVolume() - 18402.8) < 0.05)
+    self.assertTrue(abs(depthrad.GetCompactness() - 1.67864) < 0.05)
+    self.assertTrue(abs(depthrad.GetPackingDensity() - 0.428652) < 0.05)
 
     # test include ligand
-    withlig = rdMD.DoubleCubicLatticeVolume(mol1, isProtein=True, includeLigand=True)
+    withlig = rdMD.DoubleCubicLatticeVolume(mol1, radii1, isProtein=True, includeLigand=True)
 
-    self.assertTrue(abs(withlig.GetSurfaceArea() - 8010.56) < 0.05)
-    self.assertTrue(abs(withlig.GetVolume() - 31228.4) < 0.05)
-    self.assertTrue(abs(withlig.GetVDWVolume() - 15155.7) < 0.05)
-    self.assertTrue(abs(withlig.GetCompactness() - 1.67037) < 0.05)
-    self.assertTrue(abs(withlig.GetPackingDensity() - 0.48532) < 0.05)
+    self.assertTrue(abs(withlig.GetSurfaceArea() - 8206.1) < 0.05)
+    self.assertTrue(abs(withlig.GetPolarSurfaceArea() - 4467.92) < 0.05)
+    self.assertTrue(abs(withlig.GetPolarSurfaceArea(includeSandP=True) - 4481.19) < 0.05)
+    self.assertTrue(abs(withlig.GetVolume() - 30340.1) < 0.05)
+    self.assertTrue(abs(withlig.GetVDWVolume() - 13789.7) < 0.05)
+    self.assertTrue(abs(withlig.GetPolarVolume() - 16507) < 0.05)
+    self.assertTrue(abs(withlig.GetCompactness() - 1.74438) < 0.05)
+    self.assertTrue(abs(withlig.GetPackingDensity() - 0.454504) < 0.05)
 
     fname2 = str(Path(rdbase) / 'Code' / 'GraphMol' / 'Descriptors' / 'test_data' / 'TZL_model.sdf')
     suppl = Chem.SDMolSupplier(fname2)
     for mol in suppl:
       mol2 = mol
+    radii2 = [Chem.GetPeriodicTable().GetRvdw(atom.GetAtomicNum()) for atom in mol2.GetAtoms()]
 
     # test from SDF file with defaults
-    sdf = rdMD.DoubleCubicLatticeVolume(mol2, isProtein=False)
+    for sdf in (rdMD.DoubleCubicLatticeVolume(mol2, radii2, isProtein=False),
+                rdMD.DoubleCubicLatticeVolume(mol2, isProtein=False)):
 
-    self.assertTrue(abs(sdf.GetSurfaceArea() - 296.466) < 0.05)
-    self.assertTrue(abs(sdf.GetVolume() - 411.972) < 0.05)
-    self.assertTrue(abs(sdf.GetVDWVolume() - 139.97) < 0.05)
+      self.assertTrue(abs(sdf.GetSurfaceArea() - 304.239) < 0.05)
+      self.assertTrue(abs(sdf.GetPolarSurfaceArea() - 18.7319) < 0.05)
+      self.assertTrue(abs(sdf.GetPolarSurfaceArea(includeSandP=True) - 64.9764) < 0.05)
+      self.assertTrue(abs(sdf.GetVolume() - 431.35) < 0.05)
+      self.assertTrue(abs(sdf.GetVDWVolume() - 119.296) < 0.05)
+      self.assertTrue(abs(sdf.GetPolarVolume() - 21.35) < 0.05)
+
+      pts = sdf.GetSurfacePoints()
+      self.assertTrue(len(pts) == mol2.GetNumAtoms())
+      for i in range(len(pts)):
+        self.assertTrue(len(pts[i]) > 0)
+      # make sure calling the function again doesn't change the result
+      pts2 = sdf.GetSurfacePoints()
+      self.assertTrue(len(pts2) == mol2.GetNumAtoms())
+      for i in range(len(pts2)):
+        self.assertTrue(len(pts2[i]) == len(pts[i]))
+      # check getting all of the points (including those not on the surface)
+      all_pts = sdf.GetSurfacePoints(allPoints=True)
+      self.assertTrue(len(all_pts) == mol2.GetNumAtoms())
+      for i in range(len(all_pts)):
+        self.assertTrue(len(all_pts[i]) == 320)
+        self.assertTrue(len(all_pts[i]) >= len(pts[i]))
+
+  
+  def testPortedDescriptors(self):
+    m = Chem.MolFromSmiles('c1ccccc1C(=O)NCC[NH3+]')
+    estate = rdMD.CalcEStateIndices(m)
+    self.assertEqual(len(estate), m.GetNumAtoms())
+    self.assertAlmostEqual(rdMD.CalcMaxEStateIndex(m), max(estate))
+    self.assertAlmostEqual(rdMD.CalcMinEStateIndex(m), min(estate))
+    self.assertAlmostEqual(rdMD.CalcMaxAbsEStateIndex(m), max(abs(x) for x in estate))
+    self.assertAlmostEqual(rdMD.CalcMinAbsEStateIndex(m), min(abs(x) for x in estate))
+    
+    estateStruct = rdMD.CalcEStates(m)
+    self.assertAlmostEqual(estateStruct.maxEState, max(estate))
+    self.assertAlmostEqual(estateStruct.minEState, min(estate))
+    self.assertAlmostEqual(estateStruct.maxAbsEState, max(abs(x) for x in estate))
+    self.assertAlmostEqual(estateStruct.minAbsEState, min(abs(x) for x in estate))
+    
+    self.assertEqual(len(rdMD.CalcEState_VSA(m)), 11)
+    self.assertEqual(len(rdMD.CalcVSA_EState(m)), 10)
+    self.assertEqual(len(rdMD.CalcEState_VSA(m, bins=[0.0, 1.0])), 3)
+    self.assertAlmostEqual(sum(rdMD.CalcVSA_EState(m, bins=[5.0])), sum(estate))
+
+    self.assertAlmostEqual(rdMD.CalcChi0(Chem.MolFromSmiles('CC')), 2.0)
+    self.assertAlmostEqual(rdMD.CalcChi1(Chem.MolFromSmiles('CC')), 1.0)
+    self.assertGreater(rdMD.CalcBalabanJ(m), 0)
+    self.assertGreater(rdMD.CalcBertzCT(m), rdMD.CalcBertzCT(m, cutoff=1) - 1e-8)
+    if hasattr(rdMD, "CalcIpc"):
+      self.assertAlmostEqual(rdMD.CalcIpc(m, avg=True), rdMD.CalcAvgIpc(m))
+
+    self.assertAlmostEqual(rdMD.CalcHeavyAtomMolWt(Chem.MolFromSmiles('CC')), 24.022, places=3)
+    self.assertEqual(rdMD.CalcNumValenceElectrons(Chem.MolFromSmiles('CC')), 14)
+    self.assertEqual(rdMD.CalcNumRadicalElectrons(Chem.MolFromSmiles('C[CH]')), 2)
+    self.assertGreater(rdMD.CalcMaxPartialCharge(m), rdMD.CalcMinPartialCharge(m))
+    self.assertEqual(rdMD.CalcMaxPartialCharge(Chem.Mol()), -500)
+    self.assertGreaterEqual(rdMD.CalcMaxAbsPartialCharge(m), rdMD.CalcMinAbsPartialCharge(m))
+    self.assertGreater(rdMD.CalcFpDensityMorgan(m, 2), rdMD.CalcFpDensityMorgan(m, 1))
+
+    names = rdMD.GetFragmentDescriptorNames()
+    self.assertEqual(len(names), 85)
+    self.assertEqual(len(rdMD.GetFragmentDescriptorSmarts()), 85)
+    counts = rdMD.CalcFragmentDescriptors(m)
+    self.assertEqual(counts[names.index('fr_amide')], 1)
+    self.assertEqual(rdMD.CalcFragmentDescriptor(m, 'fr_benzene'), 1)
+    with self.assertRaises(KeyError):
+      rdMD.CalcFragmentDescriptor(m, 'fr_nonsense')
+
+    props = rdMD.CalcQEDProperties(m)
+    self.assertEqual(len(props), 8)
+    self.assertAlmostEqual(rdMD.CalcQED(m), rdMD.CalcQED(m, qedProperties=props))
+    self.assertNotAlmostEqual(rdMD.CalcQED(m), rdMD.CalcQED(m, weights=[1.0] * 8))
+    with self.assertRaises(ValueError):
+      rdMD.CalcQED(m, weights=[1.0])
+    self.assertAlmostEqual(
+      rdMD.CalcQED(Chem.MolFromSmiles('N=C(CCSCc1csc(N=C(N)N)n1)NS(N)(=O)=O')), 0.253, places=3)
+
+    self.assertAlmostEqual(rdMD.CalcSPS(m) * m.GetNumHeavyAtoms(), rdMD.CalcSPS(m, normalize=False))
+    for nm in ('EStateIndices', 'MaxEStateIndex', 'EState_VSA', 'VSA_EState', 'Chi0', 'Chi1',
+               'BalabanJ', 'BertzCT', 'Ipc', 'AvgIpc', 'HeavyAtomMolWt', 'NumValenceElectrons',
+               'NumRadicalElectrons', 'MaxPartialCharge', 'FpDensityMorgan',
+               'FragmentDescriptors', 'QED', 'SPS'):
+      self.assertTrue(getattr(rdMD, f'_Calc{nm}_version'))
+
+  def testDCLVDotDensity(self):
+      fname = Path(environ["RDBASE"]) / 'Code' / 'GraphMol' / 'Descriptors' / 'test_data' / 'ethane.sdf'
+      mol = Chem.MolFromMolFile(str(fname))
+      dclv = rdMD.DoubleCubicLatticeVolume(mol)
+      self.assertEqual(dclv.dotDensity, rdMD.DCLVDotDensity.Dots320)
+      self.assertEqual(len(dclv.GetSurfacePoints(allPoints=True)[0]), 320)
+      coarse_area = dclv.GetSurfaceArea()
+      dclv.dotDensity = rdMD.DCLVDotDensity.Dots1280
+      self.assertEqual(dclv.dotDensity, rdMD.DCLVDotDensity.Dots1280)
+      self.assertEqual(len(dclv.GetSurfacePoints(allPoints=True)[0]), 1280)
+      medium_area = dclv.GetSurfaceArea()
+      self.assertNotEqual(medium_area, coarse_area)
+      dclv.dotDensity = rdMD.DCLVDotDensity.Dots5120
+      self.assertEqual(dclv.dotDensity, rdMD.DCLVDotDensity.Dots5120)
+      self.assertEqual(len(dclv.GetSurfacePoints(allPoints=True)[0]), 5120)
+      self.assertNotEqual(dclv.GetSurfaceArea(), coarse_area)
+      with self.assertRaises((TypeError, ValueError)):
+        dclv.dotDensity = "invalid"
+      dclv.dotDensity = rdMD.DCLVDotDensity.Dots1280
+      self.assertAlmostEqual(dclv.GetSurfaceArea(), medium_area)
+      self.assertEqual(len(dclv.GetSurfacePoints(allPoints=True)[0]), 1280)
+      dclv.dotDensity = rdMD.DCLVDotDensity.Dots320
+      self.assertAlmostEqual(dclv.GetSurfaceArea(), coarse_area)
+  
+  def testDCLVRadiiLength(self):
+    fname = str(Path(environ["RDBASE"]) / 'Code' / 'GraphMol' / 'Descriptors' / 'test_data' /
+                'ethane.sdf')
+    mol = Chem.MolFromMolFile(fname)
+    self.assertEqual(mol.GetNumAtoms(), 2)
+    expected = rdMD.DoubleCubicLatticeVolume(mol, [1.7, 1.7]).GetSurfaceArea()
+    # an empty list asks for the default radii, as leaving the argument out does
+    self.assertAlmostEqual(rdMD.DoubleCubicLatticeVolume(mol, []).GetSurfaceArea(), expected)
+    with self.assertRaisesRegex(ValueError,
+                                'radii must be empty or have at least one entry per atom'):
+      rdMD.DoubleCubicLatticeVolume(mol, [1.7])
+    # entries past the last atom are ignored
+    self.assertAlmostEqual(
+      rdMD.DoubleCubicLatticeVolume(mol, [1.7, 1.7, 10.0]).GetSurfaceArea(), expected)
+
+  def testDCLVEmptyMolecule(self):
+    mol = Chem.RWMol()
+    mol.AddConformer(Chem.Conformer(0), assignId=True)
+    with self.assertRaisesRegex(ValueError, 'Empty molecule'):
+      rdMD.DoubleCubicLatticeVolume(mol)
 
 
 if __name__ == '__main__':

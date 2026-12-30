@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2020-2021 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2020-2025 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -8,18 +8,22 @@
 //  of the RDKit source tree.
 //
 
+#include <array>
 #include <cstdlib>
+#include <optional>
+#include <ranges>
 
 #include <catch2/catch_all.hpp>
-
-#include <boost/noncopyable.hpp>
 
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/new_canon.h>
 #include <GraphMol/test_fixtures.h>
 
+#include <GraphMol/Depictor/RDDepictor.h>
 #include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <GraphMol/FileParsers/MolSupplier.h>
@@ -39,6 +43,20 @@ unsigned count_wedged_bonds(const ROMol &mol) {
   return nWedged;
 }
 
+RWMol makeDummySubstitutedCarbon(
+    const std::array<const char *, 4> &dummyLabels) {
+  RWMol mol;
+  const auto center = mol.addAtom();
+  mol.getAtomWithIdx(center)->setAtomicNum(6);
+  for (const auto label : dummyLabels) {
+    const auto idx = mol.addAtom();
+    mol.getAtomWithIdx(idx)->setProp(common_properties::dummyLabel, label);
+    mol.addBond(center, idx, Bond::BondType::SINGLE);
+  }
+  mol.updatePropertyCache(false);
+  return mol;
+}
+
 TEST_CASE("bond StereoInfo", "[unittest]") {
   SECTION("basics") {
     {
@@ -49,7 +67,7 @@ TEST_CASE("bond StereoInfo", "[unittest]") {
       CHECK(sinfo.centeredOn == 1);
       REQUIRE(sinfo.controllingAtoms.size() == 4);
       CHECK(sinfo.controllingAtoms[0] == 0);
-      CHECK(sinfo.controllingAtoms[1] == Chirality::StereoInfo::NOATOM);
+      CHECK(sinfo.controllingAtoms[1] == Atom::NOATOM);
       CHECK(sinfo.controllingAtoms[2] == 3);
       CHECK(sinfo.controllingAtoms[3] == 5);
       CHECK(sinfo.specified == Chirality::StereoSpecified::Unspecified);
@@ -63,12 +81,16 @@ TEST_CASE("bond StereoInfo", "[unittest]") {
       CHECK(sinfo.centeredOn == 1);
       REQUIRE(sinfo.controllingAtoms.size() == 4);
       CHECK(sinfo.controllingAtoms[0] == 0);
-      CHECK(sinfo.controllingAtoms[1] == Chirality::StereoInfo::NOATOM);
+      CHECK(sinfo.controllingAtoms[1] == Atom::NOATOM);
       CHECK(sinfo.controllingAtoms[2] == 3);
-      CHECK(sinfo.controllingAtoms[3] == Chirality::StereoInfo::NOATOM);
+      CHECK(sinfo.controllingAtoms[3] == Atom::NOATOM);
     }
   }
   SECTION("stereo") {
+    auto useLegacy = GENERATE(true, false);
+    CAPTURE(useLegacy);
+    UseLegacyStereoPerceptionFixture fx(useLegacy);
+
     {
       auto mol = "C/C=C(/C#C)C"_smiles;
       REQUIRE(mol);
@@ -82,27 +104,27 @@ TEST_CASE("bond StereoInfo", "[unittest]") {
       CHECK(sinfo.centeredOn == 1);
       REQUIRE(sinfo.controllingAtoms.size() == 4);
       CHECK(sinfo.controllingAtoms[0] == 0);
-      CHECK(sinfo.controllingAtoms[1] == Chirality::StereoInfo::NOATOM);
+      CHECK(sinfo.controllingAtoms[1] == Atom::NOATOM);
       CHECK(sinfo.controllingAtoms[2] == 3);
       CHECK(sinfo.controllingAtoms[3] == 5);
       CHECK(sinfo.specified == Chirality::StereoSpecified::Specified);
       CHECK(sinfo.descriptor == Chirality::StereoDescriptor::Bond_Trans);
     }
     {  // check an example where one of the stereo atoms isn't the first
-       // neighbor
+       // neighbor (only true with legacy chirality)
       auto mol = "C/C=C(/C)C#C"_smiles;
       REQUIRE(mol);
 
       CHECK(mol->getBondWithIdx(1)->getStereoAtoms().size() == 2);
       CHECK(mol->getBondWithIdx(1)->getStereoAtoms()[0] == 0);
-      CHECK(mol->getBondWithIdx(1)->getStereoAtoms()[1] == 4);
+      CHECK(mol->getBondWithIdx(1)->getStereoAtoms()[1] == (useLegacy ? 4 : 3));
 
       auto sinfo = Chirality::detail::getStereoInfo(mol->getBondWithIdx(1));
       CHECK(sinfo.type == Chirality::StereoType::Bond_Double);
       CHECK(sinfo.centeredOn == 1);
       REQUIRE(sinfo.controllingAtoms.size() == 4);
       CHECK(sinfo.controllingAtoms[0] == 0);
-      CHECK(sinfo.controllingAtoms[1] == Chirality::StereoInfo::NOATOM);
+      CHECK(sinfo.controllingAtoms[1] == Atom::NOATOM);
       CHECK(sinfo.controllingAtoms[2] == 3);
       CHECK(sinfo.controllingAtoms[3] == 4);
       CHECK(sinfo.specified == Chirality::StereoSpecified::Specified);
@@ -121,7 +143,7 @@ TEST_CASE("bond StereoInfo", "[unittest]") {
       CHECK(sinfo.centeredOn == 1);
       REQUIRE(sinfo.controllingAtoms.size() == 4);
       CHECK(sinfo.controllingAtoms[0] == 0);
-      CHECK(sinfo.controllingAtoms[1] == Chirality::StereoInfo::NOATOM);
+      CHECK(sinfo.controllingAtoms[1] == Atom::NOATOM);
       CHECK(sinfo.controllingAtoms[2] == 3);
       CHECK(sinfo.controllingAtoms[3] == 5);
       CHECK(sinfo.specified == Chirality::StereoSpecified::Specified);
@@ -138,7 +160,7 @@ TEST_CASE("bond StereoInfo", "[unittest]") {
       CHECK(sinfo.centeredOn == 1);
       REQUIRE(sinfo.controllingAtoms.size() == 4);
       CHECK(sinfo.controllingAtoms[0] == 0);
-      CHECK(sinfo.controllingAtoms[1] == Chirality::StereoInfo::NOATOM);
+      CHECK(sinfo.controllingAtoms[1] == Atom::NOATOM);
       CHECK(sinfo.controllingAtoms[2] == 3);
       CHECK(sinfo.controllingAtoms[3] == 5);
       CHECK(sinfo.specified == Chirality::StereoSpecified::Unknown);
@@ -441,7 +463,7 @@ TEST_CASE("possible stereochemistry on atoms", "[chirality]") {
   SECTION("atoms with unknown set, real") {
     auto mol = "FC(O)C"_smiles;
     REQUIRE(mol);
-    mol->getBondBetweenAtoms(0, 1)->setBondDir(Bond::BondDir::UNKNOWN);
+    mol->getBondBetweenAtoms(1, 2)->setBondDir(Bond::BondDir::UNKNOWN);
     auto stereoInfo = Chirality::findPotentialStereo(*mol);
     REQUIRE(stereoInfo.size() == 1);
     CHECK(stereoInfo[0].type == Chirality::StereoType::Atom_Tetrahedral);
@@ -468,6 +490,16 @@ TEST_CASE("possible stereochemistry on atoms", "[chirality]") {
       CHECK(stereoInfo[0].controllingAtoms == catoms);
     }
   }
+  SECTION("dummy labels distinguish controlling atoms") {
+    auto distinct = makeDummySubstitutedCarbon({"A", "B", "C", "D"});
+    auto stereoInfo = Chirality::findPotentialStereo(distinct);
+    REQUIRE(stereoInfo.size() == 1);
+    CHECK(stereoInfo[0].centeredOn == 0);
+
+    auto duplicate = makeDummySubstitutedCarbon({"A", "B", "C", "C"});
+    stereoInfo = Chirality::findPotentialStereo(duplicate);
+    CHECK(stereoInfo.empty());
+  }
 }
 
 TEST_CASE("possible stereochemistry on bonds", "[chirality]") {
@@ -479,8 +511,7 @@ TEST_CASE("possible stereochemistry on bonds", "[chirality]") {
       REQUIRE(stereoInfo.size() == 1);
       CHECK(stereoInfo[0].type == Chirality::StereoType::Bond_Double);
       CHECK(stereoInfo[0].centeredOn == 1);
-      std::vector<unsigned> catoms = {0, Chirality::StereoInfo::NOATOM, 3,
-                                      Chirality::StereoInfo::NOATOM};
+      std::vector<unsigned> catoms = {0, Atom::NOATOM, 3, Atom::NOATOM};
       CHECK(stereoInfo[0].controllingAtoms == catoms);
     }
     {
@@ -512,7 +543,7 @@ TEST_CASE("possible stereochemistry on bonds", "[chirality]") {
       REQUIRE(stereoInfo.size() == 1);
       CHECK(stereoInfo[0].type == Chirality::StereoType::Bond_Double);
       CHECK(stereoInfo[0].centeredOn == 1);
-      std::vector<unsigned> catoms = {0, Chirality::StereoInfo::NOATOM, 3, 4};
+      std::vector<unsigned> catoms = {0, Atom::NOATOM, 3, 4};
       CHECK(stereoInfo[0].controllingAtoms == catoms);
     }
   }
@@ -724,8 +755,8 @@ TEST_CASE("unknown stereo", "[chirality]") {
   SECTION("atoms") {
     auto mol = "CC(O)C[C@@H](O)F"_smiles;
     REQUIRE(mol);
-    REQUIRE(mol->getBondBetweenAtoms(0, 1));
-    mol->getBondBetweenAtoms(0, 1)->setBondDir(Bond::BondDir::UNKNOWN);
+    REQUIRE(mol->getBondBetweenAtoms(1, 2));
+    mol->getBondBetweenAtoms(1, 2)->setBondDir(Bond::BondDir::UNKNOWN);
     auto stereoInfo = Chirality::findPotentialStereo(*mol);
     REQUIRE(stereoInfo.size() == 2);
     CHECK(stereoInfo[0].type == Chirality::StereoType::Atom_Tetrahedral);
@@ -740,8 +771,8 @@ TEST_CASE("unknown stereo", "[chirality]") {
     // stereo
     auto mol = "C[C@H](O)C[C@@H](O)F"_smiles;
     REQUIRE(mol);
-    REQUIRE(mol->getBondBetweenAtoms(0, 1));
-    mol->getBondBetweenAtoms(0, 1)->setBondDir(Bond::BondDir::UNKNOWN);
+    REQUIRE(mol->getBondBetweenAtoms(1, 2));
+    mol->getBondBetweenAtoms(1, 2)->setBondDir(Bond::BondDir::UNKNOWN);
     auto stereoInfo = Chirality::findPotentialStereo(*mol);
     REQUIRE(stereoInfo.size() == 2);
     CHECK(stereoInfo[0].type == Chirality::StereoType::Atom_Tetrahedral);
@@ -1246,6 +1277,17 @@ TEST_CASE("ring stereo finding is overly aggressive", "[chirality][bug]") {
         Chirality::findPotentialStereo(*mol, cleanIt, flagPossible);
     CHECK(stereoInfo.size() == 2);
   }
+  SECTION("bad ring chirality due to pair being in 2 rings") {
+    // from canonicalization watch test.
+
+    auto mol = "[O-]C1=C2C[C@H](C2)[C@@]12CC2"_smiles;
+    REQUIRE(mol);
+    bool cleanIt = true;
+    bool flagPossible = true;
+    auto stereoInfo =
+        Chirality::findPotentialStereo(*mol, cleanIt, flagPossible);
+    CHECK(stereoInfo.size() == 0);
+  }
   SECTION(
       "Removal of stereoatoms requires removing CIS/TRANS when using legacy stereo") {
     UseLegacyStereoPerceptionFixture reset_stereo_perception(false);
@@ -1254,7 +1296,7 @@ TEST_CASE("ring stereo finding is overly aggressive", "[chirality][bug]") {
       auto mol = "N/C=C/C"_smiles;
       CHECK(mol->getBondWithIdx(1)->getStereo() ==
             Bond::BondStereo::STEREOTRANS);
-      auto rwmol = dynamic_cast<RWMol *>(mol.get());
+      auto rwmol = static_cast<RWMol *>(mol.get());
       rwmol->removeBond(0, 1);
       CHECK(mol->getBondWithIdx(0)->getStereo() ==
             Bond::BondStereo::STEREONONE);
@@ -1263,7 +1305,7 @@ TEST_CASE("ring stereo finding is overly aggressive", "[chirality][bug]") {
       auto mol = "N/C=C/C"_smiles;
       CHECK(mol->getBondWithIdx(1)->getStereo() ==
             Bond::BondStereo::STEREOTRANS);
-      auto rwmol = dynamic_cast<RWMol *>(mol.get());
+      auto rwmol = static_cast<RWMol *>(mol.get());
       rwmol->removeBond(2, 3);
       CHECK(mol->getBondWithIdx(1)->getStereo() ==
             Bond::BondStereo::STEREONONE);
@@ -1520,6 +1562,142 @@ TEST_CASE("pickBondsToWedge() should avoid double bonds") {
     auto head = wedgedBonds.begin();
     CHECK(head->first == 6);
     CHECK(head->second->getIdx() == 3);
+  }
+}
+
+TEST_CASE("SHARED-12489: prefer wedging inner ring bonds",
+          "[wedging][regression]") {
+  const auto add2DConformer =
+      [](ROMol &mol, const std::vector<RDGeom::Point3D> &positions) {
+        REQUIRE(positions.size() == mol.getNumAtoms());
+        auto conf = std::make_unique<Conformer>(mol.getNumAtoms());
+        for (unsigned int atomIdx = 0; atomIdx < positions.size(); ++atomIdx) {
+          conf->setAtomPos(atomIdx, positions[atomIdx]);
+        }
+        conf->set3D(false);
+        mol.addConformer(conf.release(), true);
+      };
+  const auto getWedgeBondIndices = [](const ROMol &mol) {
+    const auto wedgeBonds = Chirality::pickBondsToWedge(mol);
+    std::vector<int> result;
+    result.reserve(wedgeBonds.size());
+    for (const auto &wedgeBond : wedgeBonds) {
+      result.push_back(wedgeBond.first);
+    }
+    return result;
+  };
+
+  SECTION("bridged system with regular and irregular outer rings") {
+    const std::vector<RDGeom::Point3D> regularOuterRing = {
+        {0.0, 2.8400034005593087, 0.0},
+        {0.0, 1.42, 0.0},
+        {1.22976, 0.71, 0.0},
+        {1.22976, -0.71, 0.0},
+        {0.0, -1.42, 0.0},
+        {-1.22976, -0.71, 0.0},
+        {-1.22976, 0.71, 0.0},
+        {0.0, 0.21, 0.0},
+    };
+    const std::vector<RDGeom::Point3D> irregularOuterRing = {
+        {0.0, 2.8400034005593087, 0.0},
+        {0.0, 1.42, 0.0},
+        {1.4, 0.6, 0.0},
+        {1.2, -0.9, 0.0},
+        {-0.1, -1.5, 0.0},
+        {-1.3, -0.6, 0.0},
+        {-1.1, 0.8, 0.0},
+        {0.0, 0.2, 0.0},
+    };
+
+    for (const auto &positions : {regularOuterRing, irregularOuterRing}) {
+      auto mol = "CN1[C@@H]2CCC[C@H]1C2"_smiles;
+      REQUIRE(mol);
+      add2DConformer(*mol, positions);
+
+      // Bonds 6 and 8 are the bridge inside the outer polygon.
+      CHECK(getWedgeBondIndices(*mol) == std::vector<int>{6, 8});
+
+      Chirality::wedgeMolBonds(*mol, &mol->getConformer());
+      CHECK(mol->getBondWithIdx(6)->getBondDir() == Bond::BEGINWEDGE);
+      CHECK(mol->getBondWithIdx(8)->getBondDir() == Bond::BEGINWEDGE);
+    }
+  }
+
+  SECTION("a bridge with one interior atom is sufficient") {
+    auto mol = "N[C@@H]1C[C@@H]2C[C@H]1[C@@H](O)C2"_smiles;
+    REQUIRE(mol);
+    add2DConformer(*mol, {{1.42, 2.45952, 0.0},
+                          {0.71, 1.22976, 0.0},
+                          {-0.71, 1.22976, 0.0},
+                          {-1.42, 0.0, 0.0},
+                          {0.0, 0.5, 0.0},
+                          {1.42, 0.0, 0.0},
+                          {0.71, -1.22976, 0.0},
+                          {1.42, -2.45952, 0.0},
+                          {-0.71, -1.22976, 0.0}});
+
+    // Ring bonds 3 and 4 meet at the sole interior bridge atom. Bonds 0 and 6
+    // point to the external amino and hydroxy substituents.
+    CHECK(getWedgeBondIndices(*mol) == std::vector<int>{0, 3, 4, 6});
+  }
+
+  SECTION("spiro candidates retain the established ranking") {
+    RWMol mol;
+    for (unsigned int i = 0; i < 9; ++i) {
+      const auto atomIdx = mol.addAtom();
+      mol.getAtomWithIdx(atomIdx)->setAtomicNum(6);
+    }
+    mol.getAtomWithIdx(0)->setChiralTag(Atom::CHI_TETRAHEDRAL_CW);
+
+    // Add the simple spiro ring first. The center-based ranking must not
+    // compare its candidates with candidates from the separate bridged
+    // component.
+    mol.addBond(0, 6, Bond::SINGLE);
+    mol.addBond(6, 7, Bond::SINGLE);
+    mol.addBond(7, 8, Bond::SINGLE);
+    mol.addBond(8, 0, Bond::SINGLE);
+
+    // These two rings share the path 1-0-3. Bonds 4 and 7, which meet at the
+    // stereogenic spiro atom 0, are therefore the inner bridge bonds.
+    mol.addBond(0, 1, Bond::SINGLE);
+    mol.addBond(1, 2, Bond::SINGLE);
+    mol.addBond(2, 3, Bond::SINGLE);
+    mol.addBond(3, 0, Bond::SINGLE);
+    mol.addBond(1, 4, Bond::SINGLE);
+    mol.addBond(4, 5, Bond::SINGLE);
+    mol.addBond(5, 3, Bond::SINGLE);
+    mol.updatePropertyCache(false);
+    MolOps::findSSSR(mol);
+    add2DConformer(mol, {{0.0, 0.0, 0.0},
+                         {1.0, 1.0, 0.0},
+                         {2.0, 0.0, 0.0},
+                         {1.0, -1.0, 0.0},
+                         {2.0, 1.5, 0.0},
+                         {2.0, -1.5, 0.0},
+                         {-1.0, 1.0, 0.0},
+                         {-2.0, 0.0, 0.0},
+                         {-1.0, -1.0, 0.0}});
+
+    const auto wedgeBonds = Chirality::pickBondsToWedge(mol);
+    REQUIRE(wedgeBonds.size() == 1);
+    CHECK(wedgeBonds.begin()->first == 0);
+  }
+
+  SECTION("a one-bond fused junction retains perimeter wedging") {
+    auto mol = "FC1C[C@@H]2CC(Cl)[C@H]12"_smiles;
+    REQUIRE(mol);
+    add2DConformer(*mol, {{2.56066, 0.0, 0.0},
+                          {1.06066, 0.0, 0.0},
+                          {0.0, 1.06066, 0.0},
+                          {-1.06066, 0.0, 0.0},
+                          {-2.12132, -1.06066, 0.0},
+                          {-1.06066, -2.12132, 0.0},
+                          {-1.06066, -3.62132, 0.0},
+                          {0.0, -1.06066, 0.0}});
+
+    // Bond 8 is the shared fusion bond. With no interior bridge atom, retain
+    // the established choice of perimeter bonds 2 and 6.
+    CHECK(getWedgeBondIndices(*mol) == std::vector<int>{2, 6});
   }
 }
 
@@ -2145,7 +2323,7 @@ TEST_CASE(
   RDLog::LogStateSetter setter;  // disable irritating warning messages
   auto molblock = R"CTAB(
      RDKit          3D
-     
+
   0  0  0  0  0  0  0  0  0  0999 V3000
 M  V30 BEGIN CTAB
 M  V30 COUNTS 5 4 0 0 0
@@ -2675,7 +2853,7 @@ TEST_CASE("useLegacyStereoPerception feature flag") {
     CHECK(m->getAtomWithIdx(9)->getChiralTag() != Atom::CHI_UNSPECIFIED);
   }
   std::string molblock = R"CTAB(
-  Mrv2108 05202206352D          
+  Mrv2108 05202206352D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -2793,7 +2971,7 @@ M  END
 TEST_CASE("github 5307: AssignAtomChiralTagsFromStructure ignores Hydrogens") {
   std::string mb = R"CTAB(
      RDKit          3D
-     
+
   0  0  0  0  0  0  0  0  0  0999 V3000
 M  V30 BEGIN CTAB
 M  V30 COUNTS 5 4 0 0 0
@@ -3031,8 +3209,8 @@ TEST_CASE("more findPotential") {
     {
       auto m = "CC=C([CH](F)Cl)[CH](F)Cl"_smiles;
       REQUIRE(m);
-      m->getBondBetweenAtoms(2, 3)->setBondDir(Bond::UNKNOWN);
-      m->getBondBetweenAtoms(2, 6)->setBondDir(Bond::UNKNOWN);
+      m->getBondBetweenAtoms(3, 4)->setBondDir(Bond::UNKNOWN);
+      m->getBondBetweenAtoms(6, 7)->setBondDir(Bond::UNKNOWN);
       auto si = Chirality::findPotentialStereo(*m, true, true);
       CHECK(si.size() == 3);
     }
@@ -3286,7 +3464,7 @@ TEST_CASE(
 void testStereoValidationFromMol(std::string molBlock,
                                  std::string expectedSmiles, bool legacyFlag,
                                  bool canonicalFlag = false) {
-  RDKit::Chirality::setUseLegacyStereoPerception(legacyFlag);
+  UseLegacyStereoPerceptionFixture reset_stereo_perception(legacyFlag);
 
   std::unique_ptr<RWMol> mol(MolBlockToMol(molBlock, true, false, false));
   REQUIRE(mol);
@@ -3307,13 +3485,12 @@ void testStereoValidationFromMol(std::string molBlock,
                        RDKit::SmilesWrite::CXSmilesFields::CX_POLYMER;
 
   auto outSmiles = MolToCXSmiles(*mol, smilesWriteParams, flags);
-  RDKit::Chirality::setUseLegacyStereoPerception(false);
 
   CHECK(outSmiles == expectedSmiles);
 }
 
 std::string validateStereoMolBlockSpiro = R"(
-  Mrv2308 06232316112D          
+  Mrv2308 06232316112D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -3355,7 +3532,7 @@ M  END
   )";
 
 std::string validateStereoMolBlockDoubleBondNoStereo = R"(
-  Mrv2308 06232316392D          
+  Mrv2308 06232316392D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -3387,7 +3564,7 @@ M  END
   )";
 
 std::string validateStereoMolBlockDoubleBondNoStereo2 = R"(
-  Mrv0541 07011416342D          
+  Mrv0541 07011416342D
 
  21 22  0  0  0  0            999 V2000
    -1.9814    1.4834    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
@@ -3445,7 +3622,7 @@ $$$$
 )";
 
 std::string validateStereoError1 = R"(
-  -ISIS-  -- StrEd -- 
+  -ISIS-  -- StrEd --
 
  29 32  0  0  0  0  0  0  0  0999 V2000
    -1.2050   -4.7172    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
@@ -3521,7 +3698,7 @@ $$$$
 )";
 
 std::string validateStereoUniq1 = R"(
-  Mrv0541 06301412152D          
+  Mrv0541 06301412152D
 
  15 15  0  0  0  0            999 V2000
     1.0464   -0.3197    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
@@ -3588,20 +3765,17 @@ $$$$
 TEST_CASE("ValidateStereo", "[accurateCIP]") {
   SECTION("validateStereoUniqOldCanon1") {
     testStereoValidationFromMol(validateStereoUniq1,
-                                "*/C=C/C(=O)C1=C(*)N(*)C(=O)NC1* |,,,|", true,
-                                true);
+                                "*/C=C/C(=O)C1=C(*)N(*)C(=O)NC1*", true, true);
   }
 
   SECTION("validateStereoUniqNewCanon1") {
     testStereoValidationFromMol(validateStereoUniq1,
-                                "*/C=C/C(=O)C1=C(*)N(*)C(=O)NC1* |,,,|", false,
-                                true);
+                                "*/C=C/C(=O)C1=C(*)N(*)C(=O)NC1*", false, true);
   }
 
   SECTION("validateStereoUniqNewNoCanon1") {
-    testStereoValidationFromMol(validateStereoUniq1,
-                                "N1C(=O)N(*)C(*)=C(C(/C=C/*)=O)C1* |,,,|",
-                                false, false);
+    testStereoValidationFromMol(
+        validateStereoUniq1, "N1C(=O)N(*)C(*)=C(C(/C=C/*)=O)C1*", false, false);
   }
 
   SECTION("SprioChiralLostOldNoCanon") {
@@ -3760,7 +3934,7 @@ TEST_CASE(
   }
   SECTION("ensure we can enumerate stereo on either double bonds") {
     auto mol = R"CTAB(
-  Mrv2004 11072316002D          
+  Mrv2004 11072316002D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -3803,7 +3977,7 @@ M  END)CTAB"_ctab;
 TEST_CASE("adding two wedges to chiral centers") {
   SECTION("basics") {
     auto mol = R"CTAB(
-  Mrv2219 02112315062D          
+  Mrv2219 02112315062D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -4070,8 +4244,8 @@ M  END)CTAB";
     REQUIRE(sinfo.controllingAtoms.size() == 4);
     CHECK(sinfo.controllingAtoms[0] == 0);
     CHECK(sinfo.controllingAtoms[1] == 1);
-    CHECK(sinfo.controllingAtoms[2] == Chirality::StereoInfo::NOATOM);
-    CHECK(sinfo.controllingAtoms[3] == Chirality::StereoInfo::NOATOM);
+    CHECK(sinfo.controllingAtoms[2] == Atom::NOATOM);
+    CHECK(sinfo.controllingAtoms[3] == Atom::NOATOM);
   }
 }
 
@@ -4098,7 +4272,7 @@ TEST_CASE("zero bond-length chirality cases") {
   SECTION("basics") {
     {
       auto m = R"CTAB(derived from CHEMBL3183068
-  Mrv2211 07202306222D          
+  Mrv2211 07202306222D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -4136,7 +4310,7 @@ M  END
     }
     {
       auto m = R"CTAB(derived from CHEMBL3183068
-  Mrv2211 07202306222D          
+  Mrv2211 07202306222D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -4251,7 +4425,7 @@ M  END
   SECTION("four-coordinate") {
     {
       auto m = R"CTAB(
-  Mrv2211 07202306492D          
+  Mrv2211 07202306492D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -4278,7 +4452,7 @@ M  END
     }
     {
       auto m = R"CTAB(
-  Mrv2211 07202306492D          
+  Mrv2211 07202306492D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -4305,7 +4479,7 @@ M  END
     }
     {
       auto m = R"CTAB(
-  Mrv2211 07202306492D          
+  Mrv2211 07202306492D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -4466,7 +4640,7 @@ M  END
     auto m =
         R"CTAB(derived from CHEMBL2373651. This was wrong in the RDKit implementation
   Mrv2211 07212313282D
-            
+
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
 M  V30 COUNTS 7 7 0 0 1
@@ -4662,7 +4836,7 @@ M  V30 BEGIN BOND
 M  V30 1 1 2 1 CFG=1
 M  V30 2 1 3 2
 M  V30 3 1 4 6
-M  V30 4 1 5 3 
+M  V30 4 1 5 3
 M  V30 5 1 6 2
 M  V30 6 1 5 7 CFG=1
 M  V30 7 1 2 8 CFG=3
@@ -4897,6 +5071,18 @@ TEST_CASE("github #6931: atom maps influencing chirality perception") {
     CHECK(
         !m->getAtomWithIdx(1)->hasProp(common_properties::_ChiralityPossible));
   }
+  SECTION(
+      "github #8391: atom maps on dummy atoms do influence chirality perception") {
+    auto m = "[*:1]C([*:2])(O)F"_smiles;
+    REQUIRE(m);
+    bool cleanIt = true;
+    bool force = true;
+    bool flagPossibleStereoCenters = true;
+    UseLegacyStereoPerceptionFixture reset_stereo_perception(false);
+    MolOps::assignStereochemistry(*m, cleanIt, force,
+                                  flagPossibleStereoCenters);
+    CHECK(m->getAtomWithIdx(1)->hasProp(common_properties::_ChiralityPossible));
+  }
 }
 
 TEST_CASE(
@@ -4909,7 +5095,7 @@ TEST_CASE(
   UseLegacyStereoPerceptionFixture reset_stereo_perception(legacy_stereo);
 
   auto m = R"CTAB(
-  Mrv2311 12122315472D          
+  Mrv2311 12122315472D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -4945,7 +5131,7 @@ TEST_CASE(
     UseLegacyStereoPerceptionFixture reset_stereo_perception(legacy_stereo);
 
     auto m = R"CTAB(
-  Mrv2211 01252410552D          
+  Mrv2211 01252410552D
 
  10  9  0  0  0  0            999 V2000
     0.0000   -1.4364    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
@@ -5221,7 +5407,7 @@ M  END
   }
   SECTION("cage") {
     auto m = R"CTAB(
-  Mrv2305 03052406362D          
+  Mrv2305 03052406362D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -5519,7 +5705,7 @@ M  END
   }
   SECTION("favor larger rings") {
     auto m = R"CTAB(
-  Mrv2401 04262410272D          
+  Mrv2401 04262410272D
 
   0  0  0     0  0            999 V3000
 M  V30 BEGIN CTAB
@@ -5904,7 +6090,7 @@ TEST_CASE("findMesoCenters") {
             {"C1[C@H](F)C[C@H]1C[C@H]1C[C@H](N)C1", {{1, 4}, {6, 8}}},
             // not sure if this next one is right:
             {"N[C@H]1[C@H](F)[C@@H](N)[C@@H]1F", {{1, 4}, {2, 6}}},
-        };
+    };
     for (auto &[smi, expected] : cases) {
       INFO(smi);
       auto m = v2::SmilesParse::MolFromSmiles(smi);
@@ -5998,5 +6184,1252 @@ TEST_CASE(
 
     CHECK(m->getAtomWithIdx(0)->hasProp(common_properties::_CIPCode) == false);
     CHECK(m->getBondWithIdx(0)->hasProp(common_properties::_CIPCode) == false);
+  }
+}
+
+TEST_CASE("Github issue #7983: stereogroup lost on chiral sulfoxide") {
+  SECTION("basics") {
+    auto m = R"CTAB(
+  Mrv2317 02032512242D
+
+  0  0  0     0  0            999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 21 22 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C -4.001 -2.31 0 0
+M  V30 2 C -2.6674 -3.08 0 0
+M  V30 3 C -1.3337 -2.31 0 0
+M  V30 4 C 0 -3.08 0 0
+M  V30 5 C 0 -4.6198 0 0
+M  V30 6 N 1.3337 -5.3898 0 0
+M  V30 7 C 2.6674 -4.6198 0 0
+M  V30 8 O 2.6674 -3.08 0 0
+M  V30 9 O 4.001 -5.3898 0 0
+M  V30 10 C 5.3345 -4.6198 0 0
+M  V30 11 C 6.6682 -5.3898 0 0
+M  V30 12 C 8.0019 -4.6198 0 0
+M  V30 13 C 9.3356 -5.3898 0 0
+M  V30 14 C 9.3356 -6.9298 0 0
+M  V30 15 C 8.0019 -7.6998 0 0
+M  V30 16 C 6.6682 -6.9298 0 0
+M  V30 17 S 5.3345 -7.6998 0 0 CFG=2
+M  V30 18 C 4.001 -6.9298 0 0
+M  V30 19 O 5.3345 -9.2398 0 0
+M  V30 20 C -1.3337 -5.3898 0 0
+M  V30 21 C -2.6674 -4.6198 0 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 4 2 3
+M  V30 3 4 3 4
+M  V30 4 4 4 5
+M  V30 5 1 5 6
+M  V30 6 1 6 7
+M  V30 7 2 7 8
+M  V30 8 1 7 9
+M  V30 9 1 9 10
+M  V30 10 1 10 11
+M  V30 11 4 11 12
+M  V30 12 4 12 13
+M  V30 13 4 13 14
+M  V30 14 4 14 15
+M  V30 15 4 15 16
+M  V30 16 4 11 16
+M  V30 17 1 17 16
+M  V30 18 2 17 19
+M  V30 19 4 5 20
+M  V30 20 4 20 21
+M  V30 21 4 2 21
+M  V30 22 1 17 18 CFG=1
+M  V30 END BOND
+M  V30 BEGIN COLLECTION
+M  V30 MDLV30/STEABS ATOMS=(1 17)
+M  V30 END COLLECTION
+M  V30 END CTAB
+M  END)CTAB"_ctab;
+    REQUIRE(m);
+    auto &sgs = m->getStereoGroups();
+    REQUIRE(sgs.size() == 1);
+    CHECK(sgs[0].getGroupType() == StereoGroupType::STEREO_ABSOLUTE);
+    CHECK(sgs[0].getAtoms().size() == 1);
+    CHECK(sgs[0].getAtoms().at(0)->getIdx() == 16);
+  }
+  SECTION("making sure sulfoxides do not trigger atropisomerism") {
+    auto m = R"CTAB(
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 10 10 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C 1.892852 4.651432 0.000000 0
+M  V30 2 C 3.199931 3.915535 0.000000 0
+M  V30 3 C 3.216171 2.415622 0.000000 0
+M  V30 4 C 1.925330 1.651602 0.000000 0
+M  V30 5 C 0.618251 2.387492 0.000000 0
+M  V30 6 C 0.602011 3.887408 0.000000 0
+M  V30 7 S -0.705072 4.623298 0.000000 0
+M  V30 8 C -0.672591 1.623472 0.000000 0
+M  V30 9 O -0.721314 6.123210 0.000000 0
+M  V30 10 C -1.995913 3.859276 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 2 1 2
+M  V30 2 1 2 3
+M  V30 3 2 3 4
+M  V30 4 1 4 5
+M  V30 5 2 5 6
+M  V30 6 1 6 1 CFG=1
+M  V30 7 1 6 7
+M  V30 8 1 5 8
+M  V30 9 2 7 9
+M  V30 10 1 7 10 CFG=1
+M  V30 END BOND
+M  V30 BEGIN COLLECTION
+M  V30 MDLV30/STEABS ATOMS=(1 7)
+M  V30 END COLLECTION
+M  V30 END CTAB
+M  END
+$$$$
+)CTAB"_ctab;
+    REQUIRE(m);
+    CHECK(m->getAtomWithIdx(6)->getChiralTag() !=
+          Atom::ChiralType::CHI_UNSPECIFIED);
+    CHECK(m->getBondBetweenAtoms(5, 6)->getStereo() ==
+          Bond::BondStereo::STEREONONE);
+  }
+  SECTION("examples from #8323") {
+    std::string pathName = getenv("RDBASE");
+    pathName += "/Code/GraphMol/test_data/Github8323.sdf";
+    SDMolSupplier suppl(pathName);
+    while (!suppl.atEnd()) {
+      std::unique_ptr<ROMol> mol(suppl.next());
+      REQUIRE(mol);
+      auto &sgs = mol->getStereoGroups();
+      REQUIRE(sgs.size() == 1);
+      REQUIRE(mol->hasProp("StereoGroupOnAtom"));
+      auto aid = std::stoul(mol->getProp<std::string>("StereoGroupOnAtom"));
+      CHECK(sgs[0].getAtoms().size() == 1);
+      CHECK(sgs[0].getAtoms().at(0)->getIdx() == aid);
+    }
+  }
+}
+
+TEST_CASE("Github #8420: imines and crossed bonds") {
+  bool useLegacy = GENERATE(true, false);
+  CAPTURE(useLegacy);
+  UseLegacyStereoPerceptionFixture reset_stereo_perception(useLegacy);
+  SECTION("as reported") {
+    std::string ctab = R"CTAB(
+  MJ250100
+
+  7  7  0  0  1  0  0  0  0  0999 V2000
+    0.6961    0.4995    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.0196    1.7395    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.7332    0.4968    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    1.4118    0.9090    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.4118    1.7395    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.6961    2.1583    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.0196    0.9101    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  3  7  2  3  0  0  0
+  4  5  1  0  0  0  0
+  5  6  1  0  0  0  0
+  2  6  1  0  0  0  0
+  2  7  1  0  0  0  0
+  1  4  1  0  0  0  0
+  1  7  1  0  0  0  0
+M  END)CTAB";
+    auto m = v2::FileParsers::MolFromMolBlock(ctab);
+    REQUIRE(m);
+    CHECK(m->getBondWithIdx(0)->getStereo() == Bond::BondStereo::STEREONONE);
+  }
+}
+
+TEST_CASE(
+    "Github #8712: Modern stereo + 3D SD file leads to bad stereo detection for some molecules") {
+  UseLegacyStereoPerceptionFixture reset_stereo_perception(false);
+
+  constexpr bool cleanUpStereo = false;
+  constexpr bool flagPossibleCenters = true;
+
+  SECTION("as reported") {
+    std::string ctab = R"CTAB(
+     RDKit          3D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 23 23 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C 2.628222 -0.014974 0.390914 0
+M  V30 2 N 1.918195 0.260032 -0.835284 0
+M  V30 3 C 0.487110 0.206615 -0.681308 0
+M  V30 4 C 0.079788 -1.165009 -0.217881 0
+M  V30 5 C -1.428295 -1.378335 -0.390798 0
+M  V30 6 S -2.156694 -0.136366 0.671587 0
+M  V30 7 O -1.585579 -0.347357 2.045208 0
+M  V30 8 O -3.651696 -0.172351 0.647489 0
+M  V30 9 C -1.519569 1.415993 0.067834 0
+M  V30 10 C -0.010801 1.307036 0.207366 0
+M  V30 11 H 1.988100 -0.320407 1.230786 0
+M  V30 12 H 3.238742 0.867078 0.711200 0
+M  V30 13 H 3.359131 -0.825206 0.185242 0
+M  V30 14 H 2.223613 -0.317010 -1.647727 0
+M  V30 15 H 0.041778 0.347830 -1.688472 0
+M  V30 16 H 0.284353 -1.370499 0.832996 0
+M  V30 17 H 0.580676 -1.905979 -0.844599 0
+M  V30 18 H -1.673500 -2.379109 -0.016810 0
+M  V30 19 H -1.696056 -1.195326 -1.452807 0
+M  V30 20 H -1.827609 1.481487 -0.996993 0
+M  V30 21 H -1.921584 2.283368 0.626641 0
+M  V30 22 H 0.172726 1.108075 1.288878 0
+M  V30 23 H 0.468947 2.250412 -0.133459 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 2 3
+M  V30 3 1 3 4
+M  V30 4 1 4 5
+M  V30 5 1 5 6
+M  V30 6 2 6 7
+M  V30 7 2 6 8
+M  V30 8 1 6 9
+M  V30 9 1 9 10
+M  V30 10 1 10 3
+M  V30 11 1 1 11
+M  V30 12 1 1 12
+M  V30 13 1 1 13
+M  V30 14 1 2 14
+M  V30 15 1 3 15
+M  V30 16 1 4 16
+M  V30 17 1 4 17
+M  V30 18 1 5 18
+M  V30 19 1 5 19
+M  V30 20 1 9 20
+M  V30 21 1 9 21
+M  V30 22 1 10 22
+M  V30 23 1 10 23
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+)CTAB";
+    auto m = v2::FileParsers::MolFromMolBlock(ctab);
+    REQUIRE(m);
+
+    auto centers =
+        Chirality::findPotentialStereo(*m, cleanUpStereo, flagPossibleCenters);
+    CHECK(centers.empty());
+  }
+  SECTION("overcorrection #1") {
+    // Do not break this one!
+    // This one comes from the doctests. I'm adding it here because it seems we
+    // don't have this case in any other C++ test.
+    auto m = R"SMI(C1C[C@H](C)[C@H](C)[C@H](C)C1)SMI"_smiles;
+    REQUIRE(m);
+    auto centers =
+        Chirality::findPotentialStereo(*m, cleanUpStereo, flagPossibleCenters);
+    CHECK(centers.size() == 3);
+  }
+  SECTION("overcorrection #2") {
+    // Do not break this one either!
+    // This case seems to be related to the order of the atoms, since I haven't
+    // been able to reproduce with the equivalent SMILES with explicit Hs.
+    auto m = R"SMI(C[C@H]1C[C@@H](C)C1)SMI"_smiles;
+    REQUIRE(m);
+    MolOps::addHs(*m);  // This only manifests if Hs are present
+    auto centers =
+        Chirality::findPotentialStereo(*m, cleanUpStereo, flagPossibleCenters);
+    CHECK(centers.size() == 2);
+  }
+}
+
+#if 1
+TEST_CASE(
+    "Github #8689: stereo canonicalization depends on bond iteration order") {
+  bool useLegacy = GENERATE(true, false);
+  CAPTURE(useLegacy);
+  UseLegacyStereoPerceptionFixture reset_stereo_perception(useLegacy);
+
+  std::string pathName = getenv("RDBASE");
+  pathName += "/Code/GraphMol/test_data/";
+
+  SECTION("simplified") {
+    pathName += "github8689_2.sdf";
+    v2::FileParsers::SDMolSupplier suppl(pathName);
+    auto m1 = suppl[0];
+    REQUIRE(m1);
+    auto m2 = suppl[1];
+    REQUIRE(m2);
+    // m1->debugMol(std::cerr);
+    // m2->debugMol(std::cerr);
+
+    CIPLabeler::assignCIPLabels(*m1);
+    CIPLabeler::assignCIPLabels(*m2);
+    REQUIRE(m1->getAtomWithIdx(7)->hasProp(common_properties::_CIPCode));
+    REQUIRE(m1->getAtomWithIdx(8)->hasProp(common_properties::_CIPCode));
+    REQUIRE(m2->getAtomWithIdx(7)->hasProp(common_properties::_CIPCode));
+    REQUIRE(m2->getAtomWithIdx(8)->hasProp(common_properties::_CIPCode));
+
+    CHECK(m1->getAtomWithIdx(7)->getProp<std::string>(
+              common_properties::_CIPCode) ==
+          m2->getAtomWithIdx(7)->getProp<std::string>(
+              common_properties::_CIPCode));
+    CHECK(m1->getAtomWithIdx(8)->getProp<std::string>(
+              common_properties::_CIPCode) ==
+          m2->getAtomWithIdx(8)->getProp<std::string>(
+              common_properties::_CIPCode));
+
+    auto smi1 = MolToSmiles(*m1);
+    auto smi2 = MolToSmiles(*m2);
+    CHECK(smi1 == smi2);
+  }
+}
+#endif
+TEST_CASE("extra ring stereo with new stereo perception") {
+  UseLegacyStereoPerceptionFixture reset_stereo_perception(false);
+  SECTION("basics") {
+    std::string smi = "C2O[C@H]3[C@@]4([C@](CCC(C24))(O)CC=C3)C";
+    auto m = v2::SmilesParse::MolFromSmiles(smi);
+    REQUIRE(m);
+    for (auto idx : {2, 3, 4}) {
+      INFO(idx);
+      const auto atm = m->getAtomWithIdx(idx);
+      REQUIRE(atm);
+      CHECK(atm->getChiralTag() != Atom::ChiralType::CHI_UNSPECIFIED);
+      CHECK(!atm->hasProp(common_properties::_ringStereoAtoms));
+    }
+  }
+  SECTION("don't destroy actual ring stereo") {
+    std::string smi = "C[C@@H]1CC[C@@H](C)CC1";
+    auto m = v2::SmilesParse::MolFromSmiles(smi);
+    REQUIRE(m);
+    // m->debugMol(std::cerr);
+    // for (const auto atm : m->atoms()) {
+    //   std::cerr << atm->getIdx() << ": "
+    //             << atm->getProp<unsigned int>(
+    //                    common_properties::_ChiralAtomRank)
+    //             << std::endl;
+    // }
+    for (auto idx : {1, 4}) {
+      INFO(idx);
+      const auto atm = m->getAtomWithIdx(idx);
+      REQUIRE(atm);
+      CHECK(atm->getChiralTag() != Atom::ChiralType::CHI_UNSPECIFIED);
+      CHECK(atm->hasProp(common_properties::_ringStereoAtoms));
+    }
+  }
+  SECTION("#8956 ensure ring stereochemistry is not inverted on round trip") {
+    auto useLegacy = GENERATE(true, false);
+    CAPTURE(useLegacy);
+    UseLegacyStereoPerceptionFixture fx(useLegacy);
+    auto [smi1, smi2] = GENERATE(
+        std::make_pair("CC[C@]1(C)CCC[C@](C)(O)C1",
+                       "CC[C@@]1(C)CCC[C@@](C)(O)C1"),
+        std::make_pair("C[C@H]1CCC[C@](C)(O)C1", "C[C@@H]1CCC[C@@](C)(O)C1"));
+    auto m1 = v2::SmilesParse::MolFromSmiles(smi1);
+    REQUIRE(m1);
+    auto m2 = v2::SmilesParse::MolFromSmiles(smi2);
+    REQUIRE(m2);
+
+    MolOps::assignStereochemistry(*m1, true, true, true);
+    MolOps::assignStereochemistry(*m2, true, true, true);
+
+    auto roundtrip1 = MolToSmiles(*m1);
+    auto roundtrip2 = MolToSmiles(*m2);
+    CHECK(roundtrip1 == smi1);
+    CHECK(roundtrip2 == smi2);
+    CHECK(roundtrip2 != roundtrip1);
+  }
+}
+TEST_CASE("ring stereo basics with new stereo") {
+  UseLegacyStereoPerceptionFixture reset_stereo_perception(false);
+  auto m = "CC(C)[C@H]1CCCCN1C(=O)[C@H]1CC[C@@H](C)CC1 |a:3,11,&1:14|"_smiles;
+  REQUIRE(m);
+  auto smi = MolToCXSmiles(*m);
+  CHECK(smi == "CC(C)[C@H]1CCCCN1C(=O)[C@H]1CC[C@@H](C)CC1 |a:3,11,&1:14|");
+}
+
+TEST_CASE("zero chiral volume and T shape molecule") {
+  std::string pathName = getenv("RDBASE");
+  pathName += "/Code/GraphMol/test_data/";
+
+  SECTION("simplified") {
+    auto m1 = R"CTAB(178 degrees (not T shaped)
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 4 3 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C  0.000000 1.000000 0.000000 0
+M  V30 2 C  0.000000 0.000000 0.000000 0
+M  V30 3 O -0.999847 -0.017452 0.000000 0
+M  V30 4 F  0.999847 -0.017452 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 2 1 CFG=1
+M  V30 2 1 2 3
+M  V30 3 1 2 4
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+)CTAB"_ctab;
+    REQUIRE(m1);
+    // make sure we perceived it correctly:
+    CHECK(m1->getAtomWithIdx(1)->getChiralTag() ==
+          Atom::ChiralType::CHI_TETRAHEDRAL_CCW);
+    // make sure we round trip it:
+    auto m1mb = MolToV3KMolBlock(*m1);
+    auto m1r = v2::FileParsers::MolFromMolBlock(m1mb);
+    REQUIRE(m1r);
+    CHECK(MolToSmiles(*m1) == MolToSmiles(*m1r));
+
+    auto m2 = R"CTAB(179 degrees (T shaped)
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 4 3 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C  0.000000 1.000000 0.000000 0
+M  V30 2 C  0.000000 0.000000 0.000000 0
+M  V30 3 O -0.999962 -0.0087265 0.000000 0
+M  V30 4 F  0.999962 -0.0087265 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 2 1 CFG=1
+M  V30 2 1 2 3
+M  V30 3 1 2 4
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+)CTAB"_ctab;
+    REQUIRE(m2);
+    CHECK(m2->getAtomWithIdx(1)->getChiralTag() ==
+          Atom::ChiralType::CHI_TETRAHEDRAL_CW);
+    auto m2mb = MolToV3KMolBlock(*m2);
+    auto m2r = v2::FileParsers::MolFromMolBlock(m2mb);
+    REQUIRE(m2r);
+    CHECK(MolToSmiles(*m2) == MolToSmiles(*m2r));
+  }
+
+  SECTION("as reported") {
+    pathName += "zero_chiral_volume_1.sdf";
+    auto m = v2::FileParsers::MolFromMolFile(pathName);
+    REQUIRE(m);
+    for (const auto idx : {15, 22, 39}) {
+      INFO(idx);
+      CHECK(m->getAtomWithIdx(idx)->getChiralTag() !=
+            Atom::ChiralType::CHI_UNSPECIFIED);
+    }
+  }
+  SECTION("large rings") {
+    for (const std::string fn :
+         {"zero_chiral_volume_2.60.mol", "zero_chiral_volume_2.80.mol"}) {
+      INFO(fn);
+      std::string lpath = pathName + fn;
+      auto m = v2::FileParsers::MolFromMolFile(lpath);
+      REQUIRE(m);
+      CHECK(m->getAtomWithIdx(1)->getChiralTag() ==
+            Atom::ChiralType::CHI_TETRAHEDRAL_CW);
+    }
+  }
+  SECTION("mol block round trip") {
+    std::string rdbase = getenv("RDBASE");
+    std::string fname =
+        rdbase + "/Code/GraphMol/test_data/zero_chiral_volume_simple.mol";
+    auto mol = v2::FileParsers::MolFromMolFile(fname);
+    REQUIRE(mol);
+
+    {
+      ROMol mol2(*mol);
+      Chirality::wedgeMolBonds(mol2);
+      CHECK(mol2.getBondBetweenAtoms(0, 1)->getBondDir() ==
+            Bond::BondDir::BEGINDASH);
+    }
+    auto mb = MolToMolBlock(*mol);
+    auto mol2 = v2::FileParsers::MolFromMolBlock(mb);
+
+    auto smi = MolToSmiles(*mol);
+    auto smimb = MolToSmiles(*mol2);
+    CHECK(smi == smimb);
+  }
+}
+
+TEST_CASE(
+    "GitHub Issue #8965: Stereo bond inversion in SMILES Writer canonicalization") {
+  const auto legacy_stereo = GENERATE(true, false);
+  CAPTURE(legacy_stereo);
+  UseLegacyStereoPerceptionFixture stereo_mode(legacy_stereo);
+
+  // These are all (non-canonical) iterations of mol in the issue
+  constexpr std::array<std::string_view, 4> samples = {
+      R"smi(C/C=C\C=C(/C=C\C)C(/C=C\C)=C/C)smi",  // the reported SMILES
+      R"smi(C/C=C(\C=C/C)C(/C=C\C)=C/C=C\C)smi",
+      R"smi(C/C=C\C(=C/C)C(/C=C\C)=C/C=C\C)smi",
+      R"smi(C/C=C\C(=C/C=C\C)C(/C=C\C)=C/C)smi",
+  };
+
+  // These mol are small and simple enough for CIP calculation to not
+  // be too expensive.
+  // This is not exhaustive (we should check which bond is what),
+  // but it should be enough for this test.
+  auto get_bond_stereo_labels = [](auto &m) {
+    CIPLabeler::assignCIPLabels(m);
+    std::vector<std::string> bond_labels;
+    for (auto b : m.bonds()) {
+      std::string label;
+      if (b->getPropIfPresent(common_properties::_CIPCode, label)) {
+        bond_labels.push_back(label);
+      }
+    }
+    std::ranges::sort(bond_labels);
+    return bond_labels;
+  };
+
+  std::optional<std::vector<std::string>> labels_reference;
+
+  std::set<std::string> canonicalized_smiles;
+  for (auto smiles : samples) {
+    auto m =
+        v2::SmilesParse::MolFromSmiles(static_cast<const std::string>(smiles));
+    REQUIRE(m);
+
+    auto canonical_smiles = MolToSmiles(*m);
+    canonicalized_smiles.insert(canonical_smiles);
+
+    // Do this after getting the canonical SMILES, so that
+    // it doesn't have any chances to influence the canonicalization
+    if (!labels_reference.has_value()) {
+      labels_reference = get_bond_stereo_labels(*m);
+    } else {
+      CHECK(*labels_reference == get_bond_stereo_labels(*m));
+    }
+  }
+
+  // All samples should canonicalize to the same SMILES
+  REQUIRE(canonicalized_smiles.size() == 1);
+
+  // ... and the canonical SMILES should preserve stereo labels
+  auto m = v2::SmilesParse::MolFromSmiles(*canonicalized_smiles.begin());
+  REQUIRE(m);
+  CHECK(*labels_reference == get_bond_stereo_labels(*m));
+}
+
+TEST_CASE("Github #8108: assignStereochemistry should handle atropisomers",
+          "[chirality][atropisomers]") {
+  // CXSMILES with 2D coordinates and wedge bonds indicating atropisomer
+  // geometry. Both the coordinate variant and the no-coordinate variant use
+  // wD:4.3 (wedge-down from atom 4 to atom 3).
+  const std::string cxsmilesWithCoords =
+      "OC1=C(C)C(N2C3=C(C(C(=O)N)=C2N)C=C(C)C(C)=N3)=C(C)C=C1 "
+      "|(2.0992,3.5589,;2.2694,2.7517,;1.6554,2.2008,;0.8712,2.4571,;"
+      "1.8255,1.3935,;1.0637,0.4452,;0.8122,-0.3353,;-0.0126,-0.3353,;"
+      "-0.264,0.4452,;-1.0482,0.7015,;-1.6621,0.1505,;-1.2182,1.5087,;"
+      "0.3998,0.9266,;0.3998,1.7516,;-0.425,-1.0498,;-0.0126,-1.7642,;"
+      "-0.425,-2.4786,;0.8122,-1.7642,;1.2247,-2.4786,;1.2247,-1.0498,;"
+      "2.6096,1.1372,;2.7797,0.33,;3.2236,1.6882,;3.0535,2.4954,),wD:4.3|";
+  // Same molecule, without 2D coordinates: detection uses bond directions only
+  const std::string cxsmilesWithoutCoords =
+      "OC1=C(C)C(N2C3=C(C(C(=O)N)=C2N)C=C(C)C(C)=N3)=C(C)C=C1 |wD:4.3|";
+
+  auto useLegacy = GENERATE(true, false);
+  CAPTURE(useLegacy);
+  UseLegacyStereoPerceptionFixture fx(useLegacy);
+
+  const auto getAtropBond = [](ROMol &mol) -> Bond * {
+    for (auto *bond : mol.bonds()) {
+      if (bond->getStereo() == Bond::BondStereo::STEREOATROPCW ||
+          bond->getStereo() == Bond::BondStereo::STEREOATROPCCW) {
+        return bond;
+      }
+    }
+    return nullptr;
+  };
+
+  const auto getOppositeAtropStereo = [](Bond::BondStereo stereo) {
+    return stereo == Bond::BondStereo::STEREOATROPCW
+               ? Bond::BondStereo::STEREOATROPCCW
+               : Bond::BondStereo::STEREOATROPCW;
+  };
+
+  SECTION("assignStereochemistry re-detects atropisomer stereo from an SDF") {
+    std::string rdbase = getenv("RDBASE");
+    std::string fName =
+        rdbase +
+        "/Code/GraphMol/FileParsers/test_data/atropisomers/BMS-986142_3d.sdf";
+    auto m = v2::FileParsers::MolFromMolFile(fName);
+    REQUIRE(m);
+    auto *atropBond = m->getBondWithIdx(8);
+    auto correctStereo = atropBond->getStereo();
+    REQUIRE((correctStereo == Bond::BondStereo::STEREOATROPCW ||
+             correctStereo == Bond::BondStereo::STEREOATROPCCW));
+
+    atropBond->setStereo(getOppositeAtropStereo(correctStereo));
+    MolOps::assignStereochemistry(*m, true, true);
+    CHECK(atropBond->getStereo() == correctStereo);
+  }
+
+  SECTION("assignStereochemistry detects atropisomers from CXSMILES") {
+    const auto &cxsmiles =
+        GENERATE_REF(cxsmilesWithCoords, cxsmilesWithoutCoords);
+    CAPTURE(cxsmiles);
+    auto m = v2::SmilesParse::MolFromSmiles(cxsmiles);
+    REQUIRE(m);
+    auto *atropBond = getAtropBond(*m);
+    REQUIRE(atropBond);
+    auto correctStereo = atropBond->getStereo();
+    auto wrongStereo = getOppositeAtropStereo(correctStereo);
+
+    // Missing stereo is detected even when existing tags are preserved.
+    atropBond->setStereo(Bond::BondStereo::STEREONONE);
+    MolOps::assignStereochemistry(*m, false, true);
+    CHECK(atropBond->getStereo() == correctStereo);
+
+    // Existing stereo is preserved with cleanIt=false and replaced with
+    // cleanIt=true.
+    atropBond->setStereo(wrongStereo);
+    MolOps::assignStereochemistry(*m, false, true);
+    CHECK(atropBond->getStereo() == wrongStereo);
+    MolOps::assignStereochemistry(*m, true, true);
+    CHECK(atropBond->getStereo() == correctStereo);
+
+    // assignChiralTypesFromBondDirs follows replaceExistingTags too.
+    atropBond->setStereo(wrongStereo);
+    MolOps::assignChiralTypesFromBondDirs(*m, -1, false);
+    CHECK(atropBond->getStereo() == wrongStereo);
+    MolOps::assignChiralTypesFromBondDirs(*m, -1, true);
+    CHECK(atropBond->getStereo() == correctStereo);
+  }
+
+  SECTION("assignChiralTypesFrom3D honors replaceExistingTags") {
+    std::string rdbase = getenv("RDBASE");
+    auto m = v2::FileParsers::MolFromMolFile(
+        rdbase +
+        "/Code/GraphMol/FileParsers/test_data/atropisomers/BMS-986142_3d.sdf");
+    REQUIRE(m);
+    auto *atropBond = m->getBondWithIdx(8);
+    auto correctStereo = atropBond->getStereo();
+    REQUIRE((correctStereo == Bond::BondStereo::STEREOATROPCW ||
+             correctStereo == Bond::BondStereo::STEREOATROPCCW));
+    auto wrongStereo = getOppositeAtropStereo(correctStereo);
+
+    atropBond->setStereo(wrongStereo);
+    MolOps::assignChiralTypesFrom3D(*m, -1, false);
+    CHECK(atropBond->getStereo() == wrongStereo);
+    MolOps::assignChiralTypesFrom3D(*m, -1, true);
+    CHECK(atropBond->getStereo() == correctStereo);
+  }
+
+  SECTION("bonds in small rings are not atropisomers") {
+    // The wedge on atom 0 makes both the pyrazole-imide bond 0-1 and the
+    // succinimide ring bond 0-14 look like atropisomer candidates, but a bond
+    // in a five-membered ring cannot rotate. sanitizeMol() would have
+    // discarded it, but detection now happens after sanitization.
+    auto m = v2::SmilesParse::MolFromSmiles(
+        "N1(n2c(C)ccc2Br)C(=O)[C@H](C)[C@H](C)C1=O "
+        "|(-11.1517,1.8306,;-11.1517,3.3708,;-12.4855,4.1411,;-13.8193,3.371,;"
+        "-12.4855,5.6813,;-9.8177,5.6813,;-9.8177,4.1411,;-8.4839,3.371,;"
+        "-12.3975,0.9252,;-13.8622,1.4011,;-11.9217,-0.5394,;-12.8269,-1.7852,;"
+        "-10.3817,-0.5394,;-9.4765,-1.7852,;-9.9059,0.9252,;-8.4413,1.4011,),"
+        "wU:0.8,10.11,12.13|");
+    REQUIRE(m);
+    CHECK(getAtropBond(*m) == m->getBondBetweenAtoms(0, 1));
+    CHECK(m->getBondBetweenAtoms(0, 14)->getStereo() ==
+          Bond::BondStereo::STEREONONE);
+  }
+}
+
+TEST_CASE("Github #9681: atropisomer ring-size cutoff",
+          "[chirality][atropisomers][ring-size]") {
+  const auto useLegacy = GENERATE(true, false);
+  const auto ringSize = GENERATE(7u, 8u, 9u);
+  const auto markerDir = GENERATE(Bond::BEGINWEDGE, Bond::BEGINDASH);
+  CAPTURE(useLegacy, ringSize, markerDir);
+  UseLegacyStereoPerceptionFixture fx(useLegacy);
+
+  const auto smiles =
+      "Cc1ccc2c(c1)" + std::string(ringSize - 4, 'C') + "c1ccc(F)cc1-2";
+  auto mol = v2::SmilesParse::MolFromSmiles(smiles);
+  REQUIRE(mol);
+  RDDepict::Compute2DCoordParameters coordParams;
+  coordParams.canonOrient = true;
+  coordParams.forceRDKit = true;
+  RDDepict::compute2DCoords(*mol, coordParams);
+
+  // The final two bonds close the aromatic ring and the axis-containing ring.
+  auto axis = mol->getBondWithIdx(mol->getNumBonds() - 1);
+  REQUIRE(mol->getRingInfo()->minBondRingSize(axis->getIdx()) == ringSize);
+  auto marker = mol->getBondWithIdx(mol->getNumBonds() - 2);
+  marker->setBondDir(markerDir);
+  const auto molBlock = MolToV3KMolBlock(*mol);
+
+  v2::FileParsers::MolFileParserParams rawParams;
+  rawParams.sanitize = false;
+  rawParams.removeHs = false;
+  auto raw = v2::FileParsers::MolFromMolBlock(molBlock, rawParams);
+  REQUIRE(raw);
+  auto rawAxis = raw->getBondWithIdx(axis->getIdx());
+  const auto perceivedStereo = rawAxis->getStereo();
+  REQUIRE((perceivedStereo == Bond::STEREOATROPCW ||
+           perceivedStereo == Bond::STEREOATROPCCW));
+
+  const auto expectedStereo = ringSize < 8 ? Bond::STEREONONE : perceivedStereo;
+
+  SECTION("sanitization and stereo assignment agree") {
+    const auto cleanIt = GENERATE(true, false);
+    CAPTURE(cleanIt);
+    MolOps::sanitizeMol(*raw);
+    CHECK(rawAxis->getStereo() == expectedStereo);
+    MolOps::assignStereochemistry(*raw, cleanIt, true, true);
+    CHECK(rawAxis->getStereo() == expectedStereo);
+  }
+
+  SECTION("sanitized molblock parsing") {
+    v2::FileParsers::MolFileParserParams params;
+    params.removeHs = GENERATE(true, false);
+    CAPTURE(params.removeHs);
+    auto parsed = v2::FileParsers::MolFromMolBlock(molBlock, params);
+    REQUIRE(parsed);
+    CHECK(parsed->getBondWithIdx(axis->getIdx())->getStereo() ==
+          expectedStereo);
+  }
+}
+
+TEST_CASE(
+    "GitHub Issue 9757: findPotentialStereo considers "
+    "cumulene as 3 consecutive double bonds") {
+  auto smiles = GENERATE("CC=C=CC", "CC=C=C=CC", "N=[N+]=[N-]");
+  CAPTURE(smiles);
+  auto m = v2::SmilesParse::MolFromSmiles(smiles);
+  REQUIRE(m);
+  auto potentialStereo = Chirality::findPotentialStereo(*m);
+
+  // till we support cumulene stereochemistry
+  CHECK(potentialStereo.size() == 0);
+}
+
+TEST_CASE("Github #9848: preserve sulfonium and selenonium stereochemistry") {
+  auto useLegacy = GENERATE(true, false);
+  CAPTURE(useLegacy);
+  UseLegacyStereoPerceptionFixture fx(useLegacy);
+
+  SECTION("Asymmetric sulfonium") {
+    auto mol1 = "C[s@+]1cccc1C"_smiles;
+    auto mol2 = "C[s@@+]1cccc1C"_smiles;
+
+    REQUIRE(mol1);
+    REQUIRE(mol2);
+
+    CHECK(mol1->getAtomWithIdx(1)->getChiralTag() == Atom::CHI_TETRAHEDRAL_CW);
+    CHECK(mol2->getAtomWithIdx(1)->getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW);
+
+    CHECK(mol1->getAtomWithIdx(1)->getHybridization() == Atom::SP2);
+    CHECK(mol2->getAtomWithIdx(1)->getHybridization() == Atom::SP2);
+
+    CHECK(MolToSmiles(*mol1) != MolToSmiles(*mol2));
+  }
+
+  SECTION("Asymmetric selenonium") {
+    auto mol1 = "C[se@+]1cccc1C"_smiles;
+    auto mol2 = "C[se@@+]1cccc1C"_smiles;
+
+    REQUIRE(mol1);
+    REQUIRE(mol2);
+
+    CHECK(mol1->getAtomWithIdx(1)->getChiralTag() == Atom::CHI_TETRAHEDRAL_CW);
+    CHECK(mol2->getAtomWithIdx(1)->getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW);
+
+    CHECK(mol1->getAtomWithIdx(1)->getHybridization() == Atom::SP2);
+    CHECK(mol2->getAtomWithIdx(1)->getHybridization() == Atom::SP2);
+
+    CHECK(MolToSmiles(*mol1) != MolToSmiles(*mol2));
+  }
+
+  SECTION("Symmetric sulfonium") {
+    auto mol = "C[s@+]1cccc1"_smiles;
+    REQUIRE(mol);
+
+    CHECK(mol->getAtomWithIdx(1)->getChiralTag() == Atom::CHI_UNSPECIFIED);
+  }
+
+  SECTION("Invalid tetrahedral carbon stereochemistry") {
+    auto mol = "C[C@](F)=C"_smiles;
+    REQUIRE(mol);
+
+    CHECK(mol->getAtomWithIdx(1)->getChiralTag() == Atom::CHI_UNSPECIFIED);
+  }
+
+  SECTION("Explicit tetrahedral permutation") {
+    auto mol = "C[s@+]1cccc1C"_smiles;
+    REQUIRE(mol);
+
+    RWMol copy(*mol);
+    auto atom = copy.getAtomWithIdx(1);
+
+    atom->setChiralTag(Atom::CHI_TETRAHEDRAL);
+    atom->setProp(common_properties::_chiralPermutation, 1u);
+
+    MolOps::cleanupChirality(copy);
+
+    CHECK(atom->getChiralTag() == Atom::CHI_TETRAHEDRAL);
+    CHECK(atom->getProp<unsigned int>(common_properties::_chiralPermutation) ==
+          1u);
+  }
+
+  SECTION("SMILES round-trip") {
+    auto mol = "C[s@+]1cccc1C"_smiles;
+    REQUIRE(mol);
+
+    auto smiles = MolToSmiles(*mol);
+    auto reparsed = v2::SmilesParse::MolFromSmiles(smiles);
+
+    REQUIRE(reparsed);
+    CHECK(MolToSmiles(*reparsed) == smiles);
+  }
+}
+namespace {
+// re-parses a mol block and returns the value of the stereo field (the fourth
+// column of the bond block) for the bond between begIdx and endIdx. Returns 0
+// if the field was not set.
+int getMolBlockBondStereo(const std::string &molBlock, unsigned int begIdx,
+                          unsigned int endIdx) {
+  std::unique_ptr<RWMol> m{MolBlockToMol(molBlock, false, false)};
+  REQUIRE(m);
+  const auto bond = m->getBondBetweenAtoms(begIdx, endIdx);
+  REQUIRE(bond);
+  int stereo = 0;
+  bond->getPropIfPresent(common_properties::_MolFileBondStereo, stereo);
+  return stereo;
+}
+
+// CC(Cl)[C@@H](C=O)C(=O)OC with a wiggly bond from atom 1 (whose stereo is
+// therefore unknown) to atom 3 (which is a defined stereocenter). Atom 3's
+// other neighbors both carry double bonds, so pickBondToWedge() scores them
+// well below the 1-3 bond and would pick the wiggly bond to wedge if wiggly
+// bonds were not claimed first.
+const std::string wigglyStealMolBlock = R"CTAB(
+     RDKit          2D
+
+ 10  9  0  0  0  0  0  0  0  0999 V2000
+    0.4497    2.3718    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.2810    1.1232    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.7779    1.2188    0.0000 Cl  0  0  0  0  0  0  0  0  0  0  0  0
+    0.6153   -0.2210    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.4466   -1.4696    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.7810   -2.8138    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.8816   -0.3167    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.5473   -1.6609    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.7129    0.9319    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -3.2099    0.8363    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  2  3  1  0
+  2  4  1  4
+  4  5  1  1
+  5  6  2  0
+  4  7  1  0
+  7  8  2  0
+  7  9  1  0
+  9 10  1  0
+M  END
+)CTAB";
+}  // namespace
+
+TEST_CASE("wiggly bonds survive a mol block round trip") {
+  // The mol file parser perceives stereo from the bond wedging and then calls
+  // clearSingleBondDirFlags(), which leaves the wiggly bond as BondDir::NONE
+  // with _UnknownStereo=1. Writing the molecule back out has to re-derive the
+  // wiggly bond from that marker, exactly as it re-derives wedges and dashes
+  // from the chiral tags.
+  std::unique_ptr<RWMol> m{MolBlockToMol(wigglyStealMolBlock)};
+  REQUIRE(m);
+
+  const auto wigglyBond = m->getBondBetweenAtoms(1, 3);
+  REQUIRE(wigglyBond);
+  CHECK(wigglyBond->getBondDir() == Bond::BondDir::NONE);
+  int unknownStereo = 0;
+  CHECK(wigglyBond->getPropIfPresent(common_properties::_UnknownStereo,
+                                     unknownStereo));
+  CHECK(unknownStereo == 1);
+
+  const auto molBlock = MolToMolBlock(*m);
+  CHECK(getMolBlockBondStereo(molBlock, 1, 3) == 4);
+
+  // the V3000 writer shares the wedging logic, it just spells the result
+  // CFG=2 instead of a stereo field of 4
+  std::unique_ptr<RWMol> m3{MolBlockToMol(MolToV3KMolBlock(*m), false, false)};
+  REQUIRE(m3);
+  int cfg = 0;
+  CHECK(m3->getBondBetweenAtoms(1, 3)->getPropIfPresent(
+      common_properties::_MolFileBondCfg, cfg));
+  CHECK(cfg == 2);
+}
+
+TEST_CASE("wiggly bonds survive a round trip through an unsanitized mol") {
+  // the mol file writer updates the property cache of its working copy, so
+  // the wiggly bond is still recognized even though the molecule we hand it
+  // was never sanitized
+  std::unique_ptr<RWMol> m{MolBlockToMol(wigglyStealMolBlock, false, false)};
+  REQUIRE(m);
+
+  const auto molBlock = MolToMolBlock(*m, true, -1, false);  // no kekulization
+  CHECK(getMolBlockBondStereo(molBlock, 1, 3) == 4);
+}
+
+TEST_CASE("wedgeMolBonds does not steal a wiggly bond") {
+  // Atom 3 is a defined stereocenter which needs a wedge, and the best-scoring
+  // candidate is its bond to atom 1. That bond is already carrying the wiggly
+  // annotation for atom 1, so atom 3 has to make do with one of its other
+  // bonds instead of overwriting it.
+  std::unique_ptr<RWMol> m{MolBlockToMol(wigglyStealMolBlock)};
+  REQUIRE(m);
+  REQUIRE(m->getAtomWithIdx(3)->getChiralTag() ==
+          Atom::ChiralType::CHI_TETRAHEDRAL_CW);
+
+  SECTION("wedgeMolBonds") {
+    Chirality::wedgeMolBonds(*m, &m->getConformer());
+
+    const auto wigglyBond = m->getBondBetweenAtoms(1, 3);
+    REQUIRE(wigglyBond);
+    CHECK(wigglyBond->getBondDir() == Bond::BondDir::UNKNOWN);
+    // the narrow end of the squiggle belongs at the atom whose stereo is
+    // unknown
+    CHECK(wigglyBond->getBeginAtomIdx() == 1);
+
+    // atom 3 still gets its stereo expressed, just not on the wiggly bond
+    unsigned int nWedged = 0;
+    for (const auto bond : m->atomBonds(m->getAtomWithIdx(3))) {
+      if (bond->getBondDir() == Bond::BondDir::BEGINWEDGE ||
+          bond->getBondDir() == Bond::BondDir::BEGINDASH) {
+        ++nWedged;
+      }
+    }
+    CHECK(nWedged == 1);
+  }
+
+  SECTION("mol block round trip") {
+    const auto molBlock = MolToMolBlock(*m);
+    CHECK(getMolBlockBondStereo(molBlock, 1, 3) == 4);
+
+    std::unique_ptr<RWMol> m2{MolBlockToMol(molBlock)};
+    REQUIRE(m2);
+    CHECK(m2->getAtomWithIdx(3)->getChiralTag() ==
+          Atom::ChiralType::CHI_TETRAHEDRAL_CW);
+  }
+}
+
+TEST_CASE("a wiggly bond does not express the stereocenter at its other end") {
+  // The wiggly bond runs from atom 1, whose stereo is unknown, to the defined
+  // stereocenter at atom 3. It says nothing about atom 3's configuration, so
+  // atom 3 still needs a wedge of its own, or the configuration is lost when
+  // the mol block is read back.
+  auto m = "CC(F)[C@H](Cl)Br"_smiles;
+  REQUIRE(m);
+  const auto wigglyBond = m->getBondBetweenAtoms(1, 3);
+  REQUIRE(wigglyBond);
+  REQUIRE(wigglyBond->getBeginAtomIdx() == 1);
+  wigglyBond->setBondDir(Bond::BondDir::UNKNOWN);
+
+  std::unique_ptr<RWMol> reread{MolBlockToMol(MolToMolBlock(*m))};
+  REQUIRE(reread);
+  CHECK(MolToSmiles(*reread) == MolToSmiles(*m));
+}
+
+TEST_CASE(
+    "getStereoInfo only reports the narrow end of a wiggly bond unknown") {
+  // The wiggly bond runs from atom 1 to the defined stereocenter at atom 3.
+  auto m = "CC(F)[C@H](Cl)Br"_smiles;
+  REQUIRE(m);
+  REQUIRE(m->getBondBetweenAtoms(1, 3)->getBeginAtomIdx() == 1);
+  m->getBondBetweenAtoms(1, 3)->setBondDir(Bond::BondDir::UNKNOWN);
+
+  auto check = [](const ROMol &mol) {
+    const auto narrowEnd =
+        Chirality::detail::getStereoInfo(mol.getAtomWithIdx(1));
+    CHECK(narrowEnd.specified == Chirality::StereoSpecified::Unknown);
+    const auto farEnd = Chirality::detail::getStereoInfo(mol.getAtomWithIdx(3));
+    CHECK(farEnd.specified == Chirality::StereoSpecified::Specified);
+  };
+  SECTION("bond direction") { check(*m); }
+  SECTION("_UnknownStereo property left by the mol file parser") {
+    std::unique_ptr<RWMol> parsed{MolBlockToMol(MolToMolBlock(*m))};
+    REQUIRE(parsed);
+    REQUIRE(parsed->getBondBetweenAtoms(1, 3)->getBondDir() ==
+            Bond::BondDir::NONE);
+    check(*parsed);
+  }
+}
+
+TEST_CASE(
+    "markUnspecifiedStereoAsUnknown starts its wiggly bond at the center") {
+  // pickBondToWedge() prefers the bond to the methyl here, which begins at the
+  // methyl rather than at the center the wiggly bond has to mark.
+  auto m = "CC(F)Cl"_smiles;
+  REQUIRE(m);
+  RDDepict::compute2DCoords(*m);
+  markUnspecifiedStereoAsUnknown(*m);
+  const auto si = Chirality::findPotentialStereo(*m);
+  REQUIRE(si.size() == 1);
+  CHECK(si[0].centeredOn == 1);
+  CHECK(si[0].specified == Chirality::StereoSpecified::Unknown);
+}
+
+TEST_CASE("markUnspecifiedStereoAsUnknown marks adjacent centers separately") {
+  // Both centers prefer the bond between them, which can only mark one.
+  auto m = "O=CC(C(=O)O)C(C=O)C(=O)N"_smiles;
+  REQUIRE(m);
+  RDDepict::compute2DCoords(*m);
+  markUnspecifiedStereoAsUnknown(*m);
+  const auto si = Chirality::findPotentialStereo(*m);
+  REQUIRE(si.size() == 2);
+  for (const auto &info : si) {
+    CAPTURE(info.centeredOn);
+    CHECK(info.specified == Chirality::StereoSpecified::Unknown);
+  }
+}
+
+TEST_CASE("wiggly bonds are re-applied after clearSingleBondDirFlags") {
+  // the re-wedging cycle used by depiction code: clear the wedging, then let
+  // wedgeMolBonds() derive it again from the stereo annotations. A wiggly bond
+  // read from SMILES only has its direction set, so this relies on
+  // clearSingleBondDirFlags() recording it in _UnknownStereo.
+  auto m = "CC(Cl)[C@@H](C=O)C(=O)OC |w:1.2|"_smiles;
+  REQUIRE(m);
+  RDDepict::compute2DCoords(*m);
+
+  const auto wigglyBond = m->getBondBetweenAtoms(1, 3);
+  REQUIRE(wigglyBond);
+  REQUIRE(wigglyBond->getBondDir() == Bond::BondDir::UNKNOWN);
+  REQUIRE(!wigglyBond->hasProp(common_properties::_UnknownStereo));
+
+  MolOps::clearSingleBondDirFlags(*m);
+  Chirality::wedgeMolBonds(*m, &m->getConformer());
+
+  CHECK(wigglyBond->getBondDir() == Bond::BondDir::UNKNOWN);
+}
+
+TEST_CASE("removeStereochemistry removes wiggly bonds") {
+  // after parsing, the wiggly bond is recorded only in _UnknownStereo, so
+  // removing the stereochemistry has to clear that too or the writers and
+  // wedgeMolBonds() will bring the wiggly bond back
+  std::unique_ptr<RWMol> m{MolBlockToMol(wigglyStealMolBlock)};
+  REQUIRE(m);
+
+  MolOps::removeStereochemistry(*m);
+  CHECK(getMolBlockBondStereo(MolToMolBlock(*m), 1, 3) == 0);
+
+  Chirality::wedgeMolBonds(*m, &m->getConformer());
+  CHECK(m->getBondBetweenAtoms(1, 3)->getBondDir() == Bond::BondDir::NONE);
+}
+
+TEST_CASE("wiggly bonds flagging unknown double bond stereo are preserved") {
+  // A wiggly bond can also mean "the stereo of the adjacent double bond is
+  // unknown". It is claimed like any other wiggly bond, and the double bond is
+  // still written as a crossed bond as before.
+  const std::string molBlock = R"CTAB(
+  t
+
+  4  3  0  0  0  0            999 V2000
+   -1.3000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.0000    0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.3000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.6000    0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  4
+  2  3  2  0
+  3  4  1  0
+M  END
+)CTAB";
+  std::unique_ptr<RWMol> m{MolBlockToMol(molBlock)};
+  REQUIRE(m);
+  REQUIRE(m->getBondBetweenAtoms(1, 2)->getStereo() ==
+          Bond::BondStereo::STEREOANY);
+
+  const auto wedgeBonds =
+      Chirality::pickBondsToWedge(*m, nullptr, &m->getConformer());
+  CHECK(wedgeBonds.find(m->getBondBetweenAtoms(0, 1)->getIdx()) !=
+        wedgeBonds.end());
+
+  const auto outBlock = MolToMolBlock(*m);
+  CHECK(getMolBlockBondStereo(outBlock, 0, 1) == 4);
+  CHECK(getMolBlockBondStereo(outBlock, 1, 2) == 3);
+}
+
+TEST_CASE("wiggly bonds at atoms which cannot be stereocenters are preserved") {
+  // the annotation is wedging information whether or not its narrow end could
+  // carry a tetrahedral configuration, and nothing else in the mol block
+  // expresses it, so dropping it is still a lossy round trip
+  const std::string molBlock = R"CTAB(
+  t
+
+  3  2  0  0  0  0            999 V2000
+   -1.3000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.0000    0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.3000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  2  3  1  4
+M  END
+)CTAB";
+  std::unique_ptr<RWMol> m{MolBlockToMol(molBlock)};
+  REQUIRE(m);
+  REQUIRE(!Chirality::detail::isAtomPotentialTetrahedralCenter(
+      m->getAtomWithIdx(1)));
+
+  CHECK(getMolBlockBondStereo(MolToMolBlock(*m), 1, 2) == 4);
+}
+
+TEST_CASE("atropisomer wedging does not steal a wiggly bond") {
+  // A wiggly bond at the end of the 6-7 axis says the axial configuration is
+  // unknown, so the atropisomer code must not wedge any bond to express it.
+  // The atropisomer code has to recognize the annotation whether it is a live
+  // direction or only the _UnknownStereo property left by
+  // clearSingleBondDirFlags(), with or without a conformer.
+  const std::string molBlock = R"CTAB(
+     RDKit          3D
+
+ 20 20  0  0  1  0  0  0  0  0999 V2000
+    0.7154   -2.4240   -0.9980 O   0  0  0  0  0  0  0  0  0  0  0  0
+    1.7098   -1.8145   -0.6066 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.8647   -2.6256   -0.1688 C   0  0  0  0  0  0  0  0  0  0  0  0
+    3.9604   -2.0198    0.2767 C   0  0  0  0  0  0  0  0  0  0  0  0
+    4.0233   -0.6654    0.3287 N   0  0  0  0  0  0  0  0  0  0  0  0
+    3.0164    0.1830   -0.0597 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.8356   -0.4258   -0.5221 N   0  0  0  0  0  0  0  0  0  0  0  0
+    0.7969    0.4044   -1.0145 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.1347    1.2026   -2.0512 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.6500    0.4241   -0.2821 C   0  0  2  0  0  0  0  0  0  0  0  0
+   -1.0960    1.9538   -0.1260 C   0  0  2  0  0  0  0  0  0  0  0  0
+   -2.0327    2.3563    1.0164 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.9317    2.7678   -1.7362 Br  0  0  0  0  0  0  0  0  0  0  0  0
+   -0.4128   -0.1551    1.1854 C   0  0  1  0  0  0  0  0  0  0  0  0
+    0.3088    0.7574    1.9035 F   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.5667   -0.6259    2.0631 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.6835   -0.5283   -1.0250 C   0  0  2  0  0  0  0  0  0  0  0  0
+   -1.5393   -0.5416   -2.8284 Cl  0  0  0  0  0  0  0  0  0  0  0  0
+   -3.1776   -0.3567   -0.7262 C   0  0  0  0  0  0  0  0  0  0  0  0
+    3.2120    1.3954    0.0363 O   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0
+  2  3  1  0
+  3  4  2  0
+  4  5  1  0
+  5  6  1  0
+  7  6  1  1
+  7  2  1  0
+  7  8  1  0
+  8  9  2  0
+ 10  8  1  6
+ 10 11  1  0
+ 11 12  1  1
+ 11 13  1  0
+ 10 14  1  0
+ 14 15  1  0
+ 14 16  1  1
+ 10 17  1  0
+ 17 18  1  0
+ 17 19  1  6
+  6 20  2  0
+M  END
+)CTAB";
+  std::unique_ptr<RWMol> m{MolBlockToMol(molBlock)};
+  REQUIRE(m);
+  REQUIRE(m->getBondBetweenAtoms(6, 7)->getStereo() ==
+          Bond::BondStereo::STEREOATROPCCW);
+
+  MolOps::clearSingleBondDirFlags(*m);
+  Chirality::clearMolBlockWedgingInfo(*m);
+
+  const auto dimensions = GENERATE(0, 2, 3);
+  const auto propertyOnly = GENERATE(false, true);
+  CAPTURE(dimensions, propertyOnly);
+  if (dimensions == 0) {
+    m->clearConformers();
+  } else if (dimensions == 2) {
+    RDDepict::compute2DCoords(*m);
+  }
+  // Without an unknown annotation the allocator must have a viable candidate.
+  RWMol control(*m);
+  std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> controlWedges;
+  Atropisomers::wedgeBondsFromAtropisomers(
+      control, dimensions ? &control.getConformer() : nullptr, controlWedges);
+  REQUIRE(!controlWedges.empty());
+
+  Bond *wigglyBond = nullptr;
+  SECTION("single bond claimed by the wedge map") {
+    // pickBondsToWedge() claims this one as a wiggly bond before the
+    // atropisomer code runs
+    wigglyBond = m->getBondBetweenAtoms(9, 7);
+  }
+  SECTION("aromatic bond not claimed by the wedge map") {
+    // this one is in the aromatic ring, so nothing claims it, and it is the
+    // atropisomer code's first choice for a wedge. That is why the atropisomer
+    // code needs its own check for the annotation rather than relying on the
+    // wedge map.
+    wigglyBond = m->getBondBetweenAtoms(6, 5);
+  }
+  REQUIRE(wigglyBond);
+  if (propertyOnly) {
+    wigglyBond->setProp(common_properties::_UnknownStereo, 1);
+  } else {
+    wigglyBond->setBondDir(Bond::UNKNOWN);
+  }
+  const auto wedges = Chirality::pickBondsToWedge(
+      *m, nullptr, dimensions ? &m->getConformer() : nullptr);
+  for (const auto &[idx, info] : wedges) {
+    CHECK(info->getType() !=
+          Chirality::WedgeInfoType::WedgeInfoTypeAtropisomer);
+  }
+  if (wigglyBond->getBondType() == Bond::SINGLE) {
+    REQUIRE(wedges.count(wigglyBond->getIdx()));
+    CHECK(wedges.at(wigglyBond->getIdx())->getDir() == Bond::UNKNOWN);
+  }
+}
+
+TEST_CASE(
+    "3D atropisomer wedging preserves bonds reserved for tetrahedral centers") {
+  // The only single bonds at the ends of the 1-6 axis belong to the defined
+  // stereocenters at atoms 2 and 8, and are already reserved for them. The 3D
+  // atropisomer code has to check each candidate bond for a reservation, not
+  // the axis bond, or it overwrites one of them.
+  auto mol = "C=C([C@](F)(Cl)Br)C(=C)[C@](F)(Cl)I"_smiles;
+  REQUIRE(mol);
+  // a 2D layout with the stereocenters pushed out of plane is enough to take
+  // the 3D code path
+  RDDepict::compute2DCoords(*mol);
+  auto &conf = mol->getConformer();
+  conf.set3D(true);
+  conf.getAtomPos(2).z = 1.0;
+  conf.getAtomPos(8).z = -1.0;
+  mol->getBondBetweenAtoms(1, 6)->setStereo(Bond::STEREOATROPCW);
+
+  // with nothing reserved, the axis does get a wedge
+  RWMol control(*mol);
+  std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> controlWedges;
+  Atropisomers::wedgeBondsFromAtropisomers(control, &control.getConformer(),
+                                           controlWedges);
+  REQUIRE(controlWedges.size() == 1);
+
+  // (stereocenter, axis atom) for each candidate bond
+  const std::vector<std::pair<unsigned int, unsigned int>> reservations{{2, 1},
+                                                                        {8, 6}};
+  std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> wedges;
+  for (const auto &[center, axisAtom] : reservations) {
+    const auto bond = mol->getBondBetweenAtoms(center, axisAtom);
+    REQUIRE(bond);
+    REQUIRE(bond->getBeginAtomIdx() == axisAtom);
+    wedges[bond->getIdx()] =
+        std::make_unique<Chirality::WedgeInfoChiral>(center);
+  }
+
+  Atropisomers::wedgeBondsFromAtropisomers(*mol, &conf, wedges);
+
+  CHECK(wedges.size() == reservations.size());
+  for (const auto &[center, axisAtom] : reservations) {
+    const auto bond = mol->getBondBetweenAtoms(center, axisAtom);
+    REQUIRE(wedges.count(bond->getIdx()));
+    const auto &wedgeInfo = wedges.at(bond->getIdx());
+    CHECK(wedgeInfo->getType() ==
+          Chirality::WedgeInfoType::WedgeInfoTypeChiral);
+    CHECK(wedgeInfo->getIdx() == static_cast<int>(center));
+    // wedging a bond for an atropisomer can also reverse it
+    CHECK(bond->getBeginAtomIdx() == axisAtom);
+    CHECK(bond->getBondDir() == Bond::BondDir::NONE);
   }
 }

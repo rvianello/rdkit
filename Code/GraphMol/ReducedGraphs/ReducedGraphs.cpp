@@ -136,8 +136,7 @@ RDNumeric::DoubleVector *generateErGFingerprintForReducedGraph(
     nTypes = atomTypes->size();
   }
   nTypes += 1;  // need the extra one for aromatic features
-  unsigned int nBins = maxPath - minPath;
-
+  unsigned int nBins = maxPath - minPath + 1;
   unsigned int vSize = (nTypes * (nTypes + 1)) / 2 * (maxPath - minPath + 1);
   auto *res = new RDNumeric::DoubleVector(vSize, 0.0);
 
@@ -147,10 +146,9 @@ RDNumeric::DoubleVector *generateErGFingerprintForReducedGraph(
   // cache the atom type vectors:
   std::vector<std::vector<int>> tvs;
   tvs.reserve(mol.getNumAtoms());
-  for (ROMol::ConstAtomIterator atIt = mol.beginAtoms(); atIt != mol.endAtoms();
-       ++atIt) {
+  for (const auto atom : mol.atoms()) {
     const std::vector<int> &tv =
-        (*atIt)->getProp<std::vector<int>>("_ErGAtomTypes");
+        atom->getProp<std::vector<int>>("_ErGAtomTypes");
     tvs.push_back(tv);
   }
 
@@ -189,7 +187,8 @@ RDNumeric::DoubleVector *generateErGFingerprintForReducedGraph(
           if (dist > rdcast<int>(minPath) && fuzzIncrement > 0) {
             (*res)[bin - 1] += fuzzIncrement;
           }
-          if (dist < rdcast<int>(maxPath) && fuzzIncrement > 0) {
+          if (dist < rdcast<int>(maxPath) && fuzzIncrement > 0 &&
+              bin + 1 < vSize) {
             (*res)[bin + 1] += fuzzIncrement;
           }
         }
@@ -208,20 +207,24 @@ ROMol *generateMolExtendedReducedGraph(
     getErGAtomTypes(mol, *atomTypes);
   }
   auto *res = new RWMol(mol);
+  // the copy inherits computed properties from the parent molecule, including
+  // a cached topological distance matrix.  The extended reduced graph has
+  // additional atoms, so that matrix is the wrong size and must not be reused
+  // (same reasoning as the clearComputedProps() call in addHs()):
+  res->clearComputedProps(false);
 
   const int aliphaticFlag = atomTypes->size() - 1;  // the last type
   const int aromaticFlag = atomTypes->size();
 
-  for (ROMol::AtomIterator atIt = res->beginAtoms(); atIt != res->endAtoms();
-       ++atIt) {
+  for (const auto atom : res->atoms()) {
     std::vector<int> tv;
     tv.clear();
     for (unsigned int i = 0; i < atomTypes->size(); ++i) {
-      if ((*atomTypes)[i][(*atIt)->getIdx()]) {
+      if ((*atomTypes)[i][atom->getIdx()]) {
         tv.push_back(i);
       }
     }
-    (*atIt)->setProp("_ErGAtomTypes", tv);
+    atom->setProp("_ErGAtomTypes", tv);
   }
 
   // start by adding dummies at the ring centroids

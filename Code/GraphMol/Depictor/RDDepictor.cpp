@@ -31,9 +31,9 @@
 #include <GraphMol/Chirality.h>
 #include "EmbeddedFrag.h"
 #include "DepictUtils.h"
-#include <iostream>
 #include <boost/dynamic_bitset.hpp>
 #include <algorithm>
+#include <limits>
 
 namespace RDDepict {
 
@@ -46,7 +46,7 @@ constexpr auto SQRT3_2 = 0.866025;
 
 std::vector<const RDKit::Atom *> getRankedAtomNeighbors(
     const RDKit::ROMol &mol, const RDKit::Atom *atom,
-    const std::vector<int> &atomRanks) {
+    const std::vector<std::uint64_t> &atomRanks) {
   std::vector<const RDKit::Atom *> nbrs;
   for (auto nbr : mol.atomNeighbors(atom)) {
     nbrs.push_back(nbr);
@@ -60,7 +60,7 @@ std::vector<const RDKit::Atom *> getRankedAtomNeighbors(
 
 void embedSquarePlanar(const RDKit::ROMol &mol, const RDKit::Atom *atom,
                        std::list<EmbeddedFrag> &efrags,
-                       const std::vector<int> &atomRanks) {
+                       const std::vector<std::uint64_t> &atomRanks) {
   static const RDGeom::Point2D idealPoints[] = {
       RDGeom::Point2D(ISQRT2 * BOND_LEN, ISQRT2 * BOND_LEN),
       RDGeom::Point2D(ISQRT2 * BOND_LEN, -ISQRT2 * BOND_LEN),
@@ -98,7 +98,7 @@ void embedSquarePlanar(const RDKit::ROMol &mol, const RDKit::Atom *atom,
 
 void embedTBP(const RDKit::ROMol &mol, const RDKit::Atom *atom,
               std::list<EmbeddedFrag> &efrags,
-              const std::vector<int> &atomRanks) {
+              const std::vector<std::uint64_t> &atomRanks) {
   static const RDGeom::Point2D idealPoints[] = {
       RDGeom::Point2D(0, BOND_LEN),                        // axial
       RDGeom::Point2D(0, -BOND_LEN),                       // axial
@@ -136,7 +136,7 @@ void embedTBP(const RDKit::ROMol &mol, const RDKit::Atom *atom,
 
 void embedOctahedral(const RDKit::ROMol &mol, const RDKit::Atom *atom,
                      std::list<EmbeddedFrag> &efrags,
-                     const std::vector<int> &atomRanks) {
+                     const std::vector<std::uint64_t> &atomRanks) {
   static const RDGeom::Point2D idealPoints[] = {
       RDGeom::Point2D(0, BOND_LEN),                         // axial
       RDGeom::Point2D(0, -BOND_LEN),                        // axial
@@ -213,7 +213,7 @@ void embedOctahedral(const RDKit::ROMol &mol, const RDKit::Atom *atom,
 
 void embedNontetrahedralStereo(const RDKit::ROMol &mol,
                                std::list<EmbeddedFrag> &efrags,
-                               const std::vector<int> &atomRanks) {
+                               const std::vector<std::uint64_t> &atomRanks) {
   boost::dynamic_bitset<> consider(mol.getNumAtoms());
   for (const auto atm : mol.atoms()) {
     if (RDKit::Chirality::hasNonTetrahedralStereo(atm)) {
@@ -249,17 +249,8 @@ void embedFusedSystems(const RDKit::ROMol &mol,
                        std::list<EmbeddedFrag> &efrags,
                        const RDGeom::INT_POINT2D_MAP *coordMap,
                        bool useRingTemplates) {
-  RDKit::INT_INT_VECT_MAP neighMap;
-  RingUtils::makeRingNeighborMap(arings, neighMap);
-
-  auto cnrs = arings.size();
-  boost::dynamic_bitset<> fusDone(cnrs);
-
-  auto curr = 0u;
-  while (curr < cnrs) {
-    // embed all ring and fused ring systems
-    RDKit::INT_VECT fused;
-    RingUtils::pickFusedRings(curr, neighMap, fused, fusDone);
+  // embed all ring and fused ring systems
+  for (const auto &fused : RingUtils::findFusedRingSystems(arings)) {
     RDKit::VECT_INT_VECT frings;
     frings.reserve(fused.size());
     for (auto rid : fused) {
@@ -283,16 +274,6 @@ void embedFusedSystems(const RDKit::ROMol &mol,
     EmbeddedFrag efrag(&mol, frings, allowRingTemplates);
     efrag.setupNewNeighs();
     efrags.push_back(efrag);
-    size_t rix;
-    for (rix = 0; rix < cnrs; ++rix) {
-      if (!fusDone[rix]) {
-        curr = rix;
-        break;
-      }
-    }
-    if (rix == cnrs) {
-      break;
-    }
   }
 }
 
@@ -413,7 +394,7 @@ void computeInitialCoords(RDKit::ROMol &mol,
                           const RDGeom::INT_POINT2D_MAP *coordMap,
                           std::list<EmbeddedFrag> &efrags,
                           bool useRingTemplates) {
-  std::vector<int> atomRanks;
+  std::vector<std::uint64_t> atomRanks;
   atomRanks.resize(mol.getNumAtoms());
   for (auto i = 0u; i < mol.getNumAtoms(); ++i) {
     atomRanks[i] = getAtomDepictRank(mol.getAtomWithIdx(i));
@@ -467,8 +448,8 @@ void computeInitialCoords(RDKit::ROMol &mol,
     if (mri == efrags.end()) {
       // we are out of embedded fragments, if there are any
       // non embedded atoms use them to start a fragment
-      auto mrank = static_cast<int>(RDKit::MAX_INT);
-      RDKit::INT_LIST_I mnri;
+      auto mrank = std::numeric_limits<std::uint64_t>::max();
+      auto mnri = nratms.end();
       for (auto nri = nratms.begin(); nri != nratms.end(); ++nri) {
         auto rank = atomRanks.at(*nri);
         rank *= mol.getNumAtoms();
@@ -612,13 +593,18 @@ unsigned int compute2DCoords(RDKit::ROMol &mol,
           params.nFlipsPerSample, params.nSamples, params.sampleSeed, nullptr,
           0.0, params.permuteDeg4Nodes);
     } else {
-      eri.removeCollisionsBondFlip();
+      eri.removeCollisionsBondAndSpiroFlip();
     }
   }
   for (auto &eri : efrags) {
     // if there are any remaining collisions
     eri.removeCollisionsOpenAngles();
     eri.removeCollisionsShortenBonds();
+
+    // Path angle expansion (off by default)
+    if (params.usePathAngleExpansion) {
+      eri.removeCollisionsPathAngleExpansion();
+    }
   }
   if (!params.coordMap || !params.coordMap->size()) {
     if (params.canonOrient && efrags.size()) {
@@ -772,7 +758,8 @@ void generateDepictionMatching2DStructure(
   RDGeom::Transform3D trans;
   if (p.alignOnly) {
     if (!hasExistingCoords) {
-      compute2DCoords(mol, nullptr, false, true, 0, 0, 0, false, p.forceRDKit);
+      compute2DCoords(mol, nullptr, false, true, 0, 0, 0, false, p.forceRDKit,
+                      p.useRingTemplates);
     }
     RDKit::MatchVectType atomMap(refMatchVect.size());
     std::transform(
@@ -796,7 +783,7 @@ void generateDepictionMatching2DStructure(
     auto newConfId = compute2DCoords(
         mol, &coordMap, false /* canonOrient */,
         !(p.adjustMolBlockWedging && hasExistingCoords) /* clearConfs */, 0, 0,
-        0, false, p.forceRDKit);
+        0, false, p.forceRDKit, p.useRingTemplates);
     if (p.adjustMolBlockWedging) {
       // we need to clear the existing wedging information if:
       // 1. the original molecule had no coordinates to start with
@@ -1032,8 +1019,8 @@ RDKit::MatchVectType generateDepictionMatching2DStructure(
       // need to generate some before attempting the alignment
       // and clear any existing wedging info if requested
       if (!mol.getNumConformers()) {
-        compute2DCoords(mol, nullptr, false, true, 0, 0, 0, false,
-                        p.forceRDKit);
+        compute2DCoords(mol, nullptr, false, true, 0, 0, 0, false, p.forceRDKit,
+                        p.useRingTemplates);
         if (p.adjustMolBlockWedging) {
           RDKit::Chirality::clearMolBlockWedgingInfo(mol);
           p.adjustMolBlockWedging = false;
@@ -1088,7 +1075,8 @@ RDKit::MatchVectType generateDepictionMatching2DStructure(
     if (p.acceptFailure) {
       // if we accept failure, we generate a standard set of
       // coordinates and clear any existing wedging info if requested
-      compute2DCoords(mol, nullptr, false, true, 0, 0, 0, false, p.forceRDKit);
+      compute2DCoords(mol, nullptr, false, true, 0, 0, 0, false, p.forceRDKit,
+                      p.useRingTemplates);
       if (p.adjustMolBlockWedging) {
         RDKit::Chirality::clearMolBlockWedgingInfo(mol);
       }

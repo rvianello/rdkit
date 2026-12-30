@@ -31,20 +31,25 @@ class RDKIT_GRAPHMOL_EXPORT QueryAtom : public Atom {
 
   QueryAtom() : Atom() {}
   explicit QueryAtom(int num) : Atom(num), dp_query(makeAtomNumQuery(num)) {}
-  explicit QueryAtom(const Atom &other)
-      : Atom(other), dp_query(makeAtomNumQuery(other.getAtomicNum())) {
-    if (other.getIsotope()) {
-      this->expandQuery(makeAtomIsotopeQuery(other.getIsotope()),
-                        Queries::CompositeQueryType::COMPOSITE_AND);
-    }
-    if (other.getFormalCharge()) {
-      this->expandQuery(makeAtomFormalChargeQuery(other.getFormalCharge()),
-                        Queries::CompositeQueryType::COMPOSITE_AND);
-    }
-    if (other.getNumRadicalElectrons()) {
-      this->expandQuery(
-          makeAtomNumRadicalElectronsQuery(other.getNumRadicalElectrons()),
-          Queries::CompositeQueryType::COMPOSITE_AND);
+  explicit QueryAtom(const Atom &other) : Atom(other) {
+    if (other.hasQuery()) {
+      dp_query = other.getQuery()->copy();
+    } else {
+      dp_query = makeAtomNumQuery(other.getAtomicNum());
+
+      if (other.getIsotope()) {
+        this->expandQuery(makeAtomIsotopeQuery(other.getIsotope()),
+                          Queries::CompositeQueryType::COMPOSITE_AND);
+      }
+      if (other.getFormalCharge()) {
+        this->expandQuery(makeAtomFormalChargeQuery(other.getFormalCharge()),
+                          Queries::CompositeQueryType::COMPOSITE_AND);
+      }
+      if (other.getNumRadicalElectrons()) {
+        this->expandQuery(
+            makeAtomNumRadicalElectronsQuery(other.getNumRadicalElectrons()),
+            Queries::CompositeQueryType::COMPOSITE_AND);
+      }
     }
   }
   QueryAtom(const QueryAtom &other) : Atom(other) {
@@ -58,13 +63,12 @@ class RDKIT_GRAPHMOL_EXPORT QueryAtom : public Atom {
     if (this == &other) {
       return *this;
     }
+    // copy first so a throwing copy leaves dp_query intact
+    std::unique_ptr<QUERYATOM_QUERY> query(
+        other.dp_query ? other.dp_query->copy() : nullptr);
     Atom::operator=(other);
     delete dp_query;
-    if (other.dp_query) {
-      dp_query = other.dp_query->copy();
-    } else {
-      dp_query = nullptr;
-    }
+    dp_query = query.release();
     return *this;
   }
 
@@ -75,7 +79,8 @@ class RDKIT_GRAPHMOL_EXPORT QueryAtom : public Atom {
     if (this == &other) {
       return *this;
     }
-    QueryAtom::operator=(std::move(other));
+    Atom::operator=(std::move(other));
+    delete dp_query;
     dp_query = std::exchange(other.dp_query, nullptr);
     return *this;
   }
@@ -155,6 +160,9 @@ inline std::string describeQuery(const Atom *atom) {
   }
   return res;
 }
+
+RDKIT_GRAPHMOL_EXPORT bool hasRecursiveQuery(const Atom &atom);
+RDKIT_GRAPHMOL_EXPORT bool hasUninitializedRecursiveQuery(const Atom &atom);
 
 };  // namespace RDKit
 

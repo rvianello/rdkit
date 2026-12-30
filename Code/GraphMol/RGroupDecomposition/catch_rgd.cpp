@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2021 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2021-2025 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -11,7 +11,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/RDKitBase.h>
-
+#include <GraphMol/test_fixtures.h>
 #include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/FileParsers/MolSupplier.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
@@ -653,6 +653,8 @@ TEST_CASE("rgroupLabelling") {
     }
   }
   SECTION("RGroup") {
+    auto useLegacy = GENERATE(true, false);
+    UseLegacyStereoPerceptionFixture fx(useLegacy);
     RGroupRows rows;
     std::vector<unsigned> unmatched;
     RGroupDecompositionParameters params;
@@ -663,11 +665,13 @@ TEST_CASE("rgroupLabelling") {
       CHECK(n == mols.size());
       CHECK(rows.size() == n);
       CHECK(unmatched.empty());
-      // in this case the labels don't show up in the output SMILES
-      // Presumably the dummy atoms are no longer distinguishable without
-      // the isotope labels as the smiles no longer contains chiralty.
-      // Chirality is present in the core SMARTS
-      CHECK(flatten_whitespace(toJSON(rows)) == flatten_whitespace(R"JSON(
+
+      if (useLegacy) {
+        // in this case the labels don't show up in the output SMILES
+        // Presumably the dummy atoms are no longer distinguishable without
+        // the isotope labels as the smiles no longer contains chiralty.
+        // Chirality is present in the core SMARTS
+        CHECK(flatten_whitespace(toJSON(rows)) == flatten_whitespace(R"JSON(
 [
   {
     "Core":"*C1(*)CCN1",
@@ -690,7 +694,37 @@ TEST_CASE("rgroupLabelling") {
     "R2":"*[H]"
   }
 ]
-    )JSON"));
+        )JSON"));
+      } else {
+        // in this case the labels don't show up in the output SMILES
+        // Presumably the dummy atoms are no longer distinguishable without
+        // the isotope labels as the smiles no longer contains chiralty.
+        // Chirality is present in the core SMARTS
+        CHECK(flatten_whitespace(toJSON(rows)) == flatten_whitespace(R"JSON(
+[
+  {
+    "Core":"*[C@@]1(*)CCN1",
+    "R1":"*F",
+    "R2":"*[H]"
+  },
+  {
+    "Core":"*[C@@]1(*)CCN1",
+    "R1":"*F",
+    "R2":"*O"
+  },
+  {
+    "Core":"*[C@]1(*)CCN1",
+    "R1":"*F",
+    "R2":"*[H]"
+  },
+  {
+    "Core":"*C1(*)CCN1",
+    "R1":"*F",
+    "R2":"*[H]"
+  }
+]
+        )JSON"));
+      }
     }
   }
   SECTION("Isotope|Map") {
@@ -839,22 +873,18 @@ M  END
   allDifferentCore->removeConformer(0);
   allDifferentCore->getAtomWithIdx(3)->setIsotope(6);
   allDifferentCore->getAtomWithIdx(5)->setIsotope(5);
-  CHECK(
-      MolToCXSmiles(*allDifferentCore, p) ==
-      "c1cc([6*:4])c([5*:3])cn1 |atomProp:3.dummyLabel.R2:3.molAtomMapNumber.4:5.dummyLabel.R1:5.molAtomMapNumber.3|");
+  CHECK(MolToCXSmiles(*allDifferentCore, p) ==
+        "c1cc([6*:4])c([5*:3])cn1 |atomProp:3.dummyLabel.R2:5.dummyLabel.R1|");
   SECTION("AtomMap in, MDLRGroup out") {
     auto core = "c1cc([*:2])c([*:1])cn1"_smiles;
-    CHECK(
-        MolToCXSmiles(*core, p) ==
-        "c1cc([*:2])c([*:1])cn1 |atomProp:3.dummyLabel.*:3.molAtomMapNumber.2:5.dummyLabel.*:5.molAtomMapNumber.1|");
+    CHECK(MolToCXSmiles(*core, p) == "c1cc([*:2])c([*:1])cn1");
     relabelMappedDummies(*core);
     CHECK(MolToCXSmiles(*core, p) ==
           "c1cc(*)c(*)cn1 |atomProp:3.dummyLabel.R2:5.dummyLabel.R1|");
   }
   SECTION("Isotope in, MDLRGroup out") {
     auto core = "c1cc([2*])c([1*])cn1"_smiles;
-    CHECK(MolToCXSmiles(*core, p) ==
-          "c1cc([2*])c([1*])cn1 |atomProp:3.dummyLabel.*:5.dummyLabel.*|");
+    CHECK(MolToCXSmiles(*core, p) == "c1cc([2*])c([1*])cn1");
     relabelMappedDummies(*core);
     CHECK(MolToCXSmiles(*core, p) ==
           "c1cc(*)c(*)cn1 |atomProp:3.dummyLabel.R2:5.dummyLabel.R1|");
@@ -892,18 +922,14 @@ M  END
   }
   SECTION("AtomMap and Isotope in, MDLRGroup out - AtomMap has priority") {
     auto core = "c1cc([4*:2])c([3*:1])cn1"_smiles;
-    CHECK(
-        MolToCXSmiles(*core, p) ==
-        "c1cc([4*:2])c([3*:1])cn1 |atomProp:3.dummyLabel.*:3.molAtomMapNumber.2:5.dummyLabel.*:5.molAtomMapNumber.1|");
+    CHECK(MolToCXSmiles(*core, p) == "c1cc([4*:2])c([3*:1])cn1");
     relabelMappedDummies(*core);
     CHECK(MolToCXSmiles(*core, p) ==
           "c1cc(*)c(*)cn1 |atomProp:3.dummyLabel.R2:5.dummyLabel.R1|");
   }
   SECTION("AtomMap and Isotope in, MDLRGroup out - force Isotope priority") {
     auto core = "c1cc([4*:2])c([3*:1])cn1"_smiles;
-    CHECK(
-        MolToCXSmiles(*core, p) ==
-        "c1cc([4*:2])c([3*:1])cn1 |atomProp:3.dummyLabel.*:3.molAtomMapNumber.2:5.dummyLabel.*:5.molAtomMapNumber.1|");
+    CHECK(MolToCXSmiles(*core, p) == "c1cc([4*:2])c([3*:1])cn1");
     relabelMappedDummies(*core, Isotope);
     CHECK(MolToCXSmiles(*core, p) ==
           "c1cc(*)c(*)cn1 |atomProp:3.dummyLabel.R4:5.dummyLabel.R3|");
@@ -933,9 +959,7 @@ M  END
       "AtomMap, Isotope and MDLRGroup in, AtomMap out - AtomMap has priority") {
     ROMol core(*allDifferentCore);
     relabelMappedDummies(core, AtomMap | Isotope | MDLRGroup, AtomMap);
-    CHECK(
-        MolToCXSmiles(core, p) ==
-        "c1cc([*:4])c([*:3])cn1 |atomProp:3.molAtomMapNumber.4:5.molAtomMapNumber.3|");
+    CHECK(MolToCXSmiles(core, p) == "c1cc([*:4])c([*:3])cn1");
   }
   SECTION(
       "AtomMap, Isotope and MDLRGroup in, Isotope out - AtomMap has priority") {
@@ -947,9 +971,7 @@ M  END
       "AtomMap, Isotope and MDLRGroup in, AtomMap out - Isotope has priority") {
     ROMol core(*allDifferentCore);
     relabelMappedDummies(core, Isotope | MDLRGroup, AtomMap);
-    CHECK(
-        MolToCXSmiles(core, p) ==
-        "c1cc([*:6])c([*:5])cn1 |atomProp:3.molAtomMapNumber.6:5.molAtomMapNumber.5|");
+    CHECK(MolToCXSmiles(core, p) == "c1cc([*:6])c([*:5])cn1");
   }
   SECTION(
       "AtomMap, Isotope and MDLRGroup in, Isotope out - Isotope has priority") {
@@ -961,9 +983,7 @@ M  END
       "AtomMap, Isotope and MDLRGroup in, AtomMap out - MDLRGroup has priority") {
     ROMol core(*allDifferentCore);
     relabelMappedDummies(core, MDLRGroup, AtomMap);
-    CHECK(
-        MolToCXSmiles(core, p) ==
-        "c1cc([*:2])c([*:1])cn1 |atomProp:3.molAtomMapNumber.2:5.molAtomMapNumber.1|");
+    CHECK(MolToCXSmiles(core, p) == "c1cc([*:2])c([*:1])cn1");
   }
   SECTION(
       "AtomMap, Isotope and MDLRGroup in, Isotope out - MDLRGroup has priority") {
@@ -1051,14 +1071,14 @@ TEST_CASE("includeTargetMolInResults") {
     REQUIRE(targetMol);
     auto flattenedAtomIndices = std::accumulate(
         allAtomIndices.begin(), allAtomIndices.end(), std::vector<int>{},
-        [](std::vector<int> &acc, const std::vector<int> &v) {
+        [](std::vector<int> acc, const std::vector<int> &v) {
           acc.insert(acc.end(), std::make_move_iterator(v.begin()),
                      std::make_move_iterator(v.end()));
           return acc;
         });
     auto uniqueAtomIndices = std::accumulate(
         allAtomIndices.begin(), allAtomIndices.end(), std::set<int>{},
-        [](std::set<int> &acc, const std::vector<int> &v) {
+        [](std::set<int> acc, const std::vector<int> &v) {
           acc.insert(std::make_move_iterator(v.begin()),
                      std::make_move_iterator(v.end()));
           return acc;
@@ -1067,14 +1087,14 @@ TEST_CASE("includeTargetMolInResults") {
     CHECK(flattenedAtomIndices.size() == targetMol->getNumAtoms());
     auto flattenedBondIndices = std::accumulate(
         allBondIndices.begin(), allBondIndices.end(), std::vector<int>{},
-        [](std::vector<int> &acc, const std::vector<int> &v) {
+        [](std::vector<int> acc, const std::vector<int> &v) {
           acc.insert(acc.end(), std::make_move_iterator(v.begin()),
                      std::make_move_iterator(v.end()));
           return acc;
         });
     auto uniqueBondIndices = std::accumulate(
         allBondIndices.begin(), allBondIndices.end(), std::set<int>{},
-        [](std::set<int> &acc, const std::vector<int> &v) {
+        [](std::set<int> acc, const std::vector<int> &v) {
           acc.insert(std::make_move_iterator(v.begin()),
                      std::make_move_iterator(v.end()));
           return acc;
@@ -1106,4 +1126,119 @@ TEST_CASE("includeTargetMolInResults") {
       checkRow(row);
     }
   }
+}
+
+TEST_CASE("Multiple Core Hits") {
+  {
+    std::vector<ROMOL_SPTR> cores{
+        "c1([*:9])c([*:8])c([*:7])c2c(c1([*:10]))c(c([*:5])n2([*:6]))[CH2]C([*:3])([*:4])[N,n]([*:1])([*:2])"_smarts};
+    REQUIRE(cores.front());
+    std::vector<ROMOL_SPTR> mols{
+        "CC1(C)N2[C@@H](Cc3c1[nH]c4ccccc34)C(=O)N(CCc5c[nH]c6ccccc56)CC2=O"_smiles};
+    REQUIRE(mols.front());
+    RGroupRows rows;
+    RGroupDecompositionParameters ps;
+    ps.allowMultipleCoresInSameMol = true;
+    auto n = RGroupDecompose(cores, mols, rows, nullptr, ps);
+    CHECK(n == 1);
+    CHECK(flatten_whitespace(toJSON(rows)) == flatten_whitespace(R"JSON(
+[
+  {
+    "Core":"c1ccc2c(C[C@H](N([*:1])[*:2])[*:3])c([*:5])[nH]c2c1",
+    "R1":"O=C(CN(CCc1c[nH]c2ccccc12)C(=O)[*:3])[*:1]",
+    "R2":"CC(C)([*:2])[*:5]",
+    "R3":"O=C(CN(CCc1c[nH]c2ccccc12)C(=O)[*:3])[*:1]",
+    "R5":"CC(C)([*:2])[*:5]"
+  },
+  {
+    "Core":"c1ccc2c(CC(N([*:1])[*:2])[*:3])c([*:5])[nH]c2c1",
+    "R1":"CC1(C)c2[nH]c3ccccc3c2C[C@@H](C(=O)[*:2])N1C(=O)C[*:1]",
+    "R2":"CC1(C)c2[nH]c3ccccc3c2C[C@@H](C(=O)[*:2])N1C(=O)C[*:1]",
+    "R3":"[H][*:3]",
+    "R5":"[H][*:5]"
+  }
+])JSON"));
+  }
+  {
+    std::vector<ROMOL_SPTR> cores{"c1ccccc1"_smarts};
+    std::vector<ROMOL_SPTR> mols{"Fc1ccccc1Nc2ccc(Cl)cc2"_smiles,
+                                 "c1cc(O)cc(Oc2cccc(Br)c2)c1"_smiles,
+                                 "Ic1ccccc1"_smiles};
+    RGroupRows rows;
+    RGroupDecompositionParameters ps;
+    ps.allowMultipleCoresInSameMol = true;
+    auto n = RGroupDecompose(cores, mols, rows, nullptr, ps);
+    CHECK(n == 3);
+    CHECK(flatten_whitespace(toJSON(rows)) == flatten_whitespace(R"JSON(
+[
+  {
+    "Core":"c1cc([*:4])c([*:3])c([*:2])c1[*:1]",
+    "R1":"[H][*:1]",
+    "R2":"[H][*:2]",
+    "R3":"F[*:3]",
+    "R4":"Clc1ccc(N[*:4])cc1"
+  },
+  {
+    "Core":"c1cc([*:4])c([*:3])c([*:2])c1[*:1]",
+    "R1":"Fc1ccccc1N[*:1]",
+    "R2":"[H][*:2]",
+    "R3":"[H][*:3]",
+    "R4":"Cl[*:4]"
+  },
+  {
+    "Core":"c1cc([*:4])c([*:3])c([*:2])c1[*:1]",
+    "R1":"[H][*:1]",
+    "R2":"O[*:2]",
+    "R3":"[H][*:3]",
+    "R4":"Brc1cccc(O[*:4])c1"
+  },
+  {
+    "Core":"c1cc([*:4])c([*:3])c([*:2])c1[*:1]",
+    "R1":"[H][*:1]",
+    "R2":"Oc1cccc(O[*:2])c1",
+    "R3":"[H][*:3]",
+    "R4":"Br[*:4]"
+  },
+  {
+    "Core":"c1cc([*:4])c([*:3])c([*:2])c1[*:1]",
+    "R1":"[H][*:1]",
+    "R2":"[H][*:2]",
+    "R3":"[H][*:3]",
+    "R4":"I[*:4]"
+  }
+])JSON"));
+  }
+}
+
+TEST_CASE("includeTargetMolInResults with Multiple Core Hits") {
+  std::vector<ROMOL_SPTR> cores{"[*:1]c1c([*:2])cccc1"_smarts};
+  REQUIRE(cores.front());
+  std::vector<ROMOL_SPTR> mols{"c1ccc(C)c(N)c1"_smiles,
+                               "c1ccc(F)c(O)c1"_smiles,
+                               "c1ccc(c2ccccc2)c(N)c1"_smiles};
+  bool areMolsNonNull = std::all_of(mols.begin(), mols.end(),
+                                    [](const auto &mol) { return mol; });
+  REQUIRE(areMolsNonNull);
+
+  RGroupDecompositionParameters ps;
+  ps.allowMultipleCoresInSameMol = true;
+  ps.includeTargetMolInResults = true;
+
+  RGroupRows rows;
+  auto n = RGroupDecompose(cores, mols, rows, nullptr, ps);
+  CHECK(n == mols.size());
+  CHECK(rows.size() > mols.size());
+
+  for (const auto &row : rows) {
+    CHECK(row.find(RGroupData::getMolLabel()) != row.end());
+    CHECK(row.find(RGroupData::getCoreLabel()) != row.end());
+  }
+
+  RGroupColumns cols;
+  n = RGroupDecompose(cores, mols, cols, nullptr, ps);
+  CHECK(n == mols.size());
+  REQUIRE(cols.count(RGroupData::getMolLabel()) == 1);
+  REQUIRE(cols.count(RGroupData::getCoreLabel()) == 1);
+  CHECK(cols[RGroupData::getMolLabel()].size() == rows.size());
+  CHECK(cols[RGroupData::getCoreLabel()].size() == rows.size());
 }

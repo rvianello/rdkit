@@ -69,14 +69,19 @@ class DrawShapeArrow : public DrawShape {
                  double frac = 0.2, double angle = M_PI / 6);
   DrawShapeArrow(const DrawShapeArrow &) = delete;
   DrawShapeArrow(DrawShapeArrow &&) = delete;
-  ~DrawShapeArrow() = default;
+  ~DrawShapeArrow() override = default;
   DrawShapeArrow &operator=(const DrawShapeArrow &) = delete;
   DrawShapeArrow &operator=(DrawShapeArrow &&) = delete;
   void myDraw(MolDraw2D &drawer) const override;
+  void findExtremes(double &xmin, double &xmax, double &ymin,
+                    double &ymax) const override;
+  void scale(const Point2D &scale_factor) override;
+  void move(const Point2D &trans) override;
   bool doesRectClash(const StringRect &rect, double padding) const override;
 
   double frac_;
   double angle_;
+  Point2D origPts_[4]{{0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
 };
 
 class DrawShapeEllipse : public DrawShape {
@@ -89,7 +94,7 @@ class DrawShapeEllipse : public DrawShape {
                    bool fill = false, int atom1 = -1);
   DrawShapeEllipse(const DrawShapeEllipse &) = delete;
   DrawShapeEllipse(DrawShapeEllipse &&) = delete;
-  ~DrawShapeEllipse() = default;
+  ~DrawShapeEllipse() override = default;
   DrawShapeEllipse &operator=(const DrawShapeEllipse &) = delete;
   DrawShapeEllipse &operator=(DrawShapeEllipse &&) = delete;
   void myDraw(MolDraw2D &drawer) const override;
@@ -108,7 +113,7 @@ class DrawShapeSimpleLine : public DrawShape {
                       DashPattern dashPattern = noDash);
   DrawShapeSimpleLine(const DrawShapeSimpleLine &) = delete;
   DrawShapeSimpleLine(DrawShapeSimpleLine &&) = delete;
-  ~DrawShapeSimpleLine() = default;
+  ~DrawShapeSimpleLine() override = default;
   DrawShapeSimpleLine &operator=(const DrawShapeSimpleLine &) = delete;
   DrawShapeSimpleLine &operator=(DrawShapeSimpleLine &&) = delete;
   void myDraw(MolDraw2D &drawer) const override;
@@ -126,7 +131,7 @@ class DrawShapePolyLine : public DrawShape {
                     int bond = -1, DashPattern dashPattern = noDash);
   DrawShapePolyLine(const DrawShapePolyLine &) = delete;
   DrawShapePolyLine(DrawShapePolyLine &&) = delete;
-  ~DrawShapePolyLine() = default;
+  ~DrawShapePolyLine() override = default;
   DrawShapePolyLine &operator=(const DrawShapePolyLine &) = delete;
   DrawShapePolyLine &operator=(DrawShapePolyLine &&) = delete;
   void myDraw(MolDraw2D &drawer) const override;
@@ -137,14 +142,14 @@ class DrawShapePolyLine : public DrawShape {
 
 class DrawShapeSolidWedge : public DrawShape {
  public:
-  DrawShapeSolidWedge(const std::vector<Point2D> points, const DrawColour &col1,
+  DrawShapeSolidWedge(const std::vector<Point2D> &points, const DrawColour &col1,
                       const DrawColour &col2, bool splitBonds,
                       std::vector<Point2D> &otherBondVecs,
                       double lineWidth = 1.0, int atom1 = -1, int atom2 = -1,
                       int bond = -1);
   DrawShapeSolidWedge(const DrawShapeSolidWedge &) = delete;
   DrawShapeSolidWedge(DrawShapeSolidWedge &&) = delete;
-  ~DrawShapeSolidWedge() = default;
+  ~DrawShapeSolidWedge() override = default;
   DrawShapeSolidWedge &operator=(const DrawShapeSolidWedge &) = delete;
   DrawShapeSolidWedge &operator=(DrawShapeSolidWedge &&) = delete;
   void buildTriangles();
@@ -172,13 +177,13 @@ class DrawShapeDashedWedge : public DrawShape {
   // isn't drawn.  The wedge will be as fat as it would have been with
   // the extra dash.  This is so that bonds coming out of the fat end
   // of the wedge aren't directly incident on a dash.
-  DrawShapeDashedWedge(const std::vector<Point2D> points,
+  DrawShapeDashedWedge(const std::vector<Point2D> &points,
                        const DrawColour &col1, const DrawColour &col2,
                        bool oneLessDash = true, double lineWidth = 1.0,
                        int atom1 = -1, int atom2 = -1, int bond = -1);
   DrawShapeDashedWedge(const DrawShapeDashedWedge &) = delete;
   DrawShapeDashedWedge(DrawShapeDashedWedge &&) = delete;
-  ~DrawShapeDashedWedge() = default;
+  ~DrawShapeDashedWedge() override = default;
   DrawShapeDashedWedge &operator=(const DrawShapeDashedWedge &) = delete;
   DrawShapeDashedWedge &operator=(DrawShapeDashedWedge &&) = delete;
   void buildLines();
@@ -199,7 +204,7 @@ class DrawShapeDashedWedge : public DrawShape {
 
 class DrawShapeWavyLine : public DrawShape {
  public:
-  DrawShapeWavyLine(const std::vector<Point2D> points, double lineWidth = 2.0,
+  DrawShapeWavyLine(const std::vector<Point2D> &points, double lineWidth = 2.0,
                     bool scaleLineWidth = false,
                     const DrawColour &col1 = DrawColour(0, 0, 0),
                     const DrawColour &col2 = DrawColour(0, 0, 0),
@@ -207,7 +212,7 @@ class DrawShapeWavyLine : public DrawShape {
                     int bond = -1);
   DrawShapeWavyLine(const DrawShapeWavyLine &) = delete;
   DrawShapeWavyLine(DrawShapeWavyLine &&) = delete;
-  ~DrawShapeWavyLine() = default;
+  ~DrawShapeWavyLine() override = default;
   DrawShapeWavyLine &operator=(const DrawShapeWavyLine &) = delete;
   DrawShapeWavyLine &operator=(DrawShapeWavyLine &&) = delete;
   void myDraw(MolDraw2D &drawer) const override;
@@ -228,13 +233,13 @@ class DrawShapeArc : public DrawShape {
   // between 0 and 360.0.
   // Points should be size 2 - the first entry is the centre, the second
   // gives the x and y radii of the ellipse.
-  DrawShapeArc(const std::vector<Point2D> points, double ang1, double ang2,
+  DrawShapeArc(const std::vector<Point2D> &points, double ang1, double ang2,
                double lineWidth = 2.0, bool scaleLineWidth = false,
                const DrawColour &col1 = DrawColour(0, 0, 0), bool fill = false,
                int atom1 = -1);
   DrawShapeArc(const DrawShapeArc &) = delete;
   DrawShapeArc(DrawShapeArc &&) = delete;
-  ~DrawShapeArc() = default;
+  ~DrawShapeArc() override = default;
   DrawShapeArc &operator=(const DrawShapeArc &) = delete;
   DrawShapeArc &operator=(DrawShapeArc &&) = delete;
 

@@ -16,13 +16,17 @@ rdkit_headers(Grid3D.h
               UniformRealValueGrid3D.h
               Utils.h DEST Geometry)
 
-rdkit_test(testTransforms testTransforms.cpp LINK_LIBRARIES RDGeometryLib )
-rdkit_test(testGrid testGrid.cpp LINK_LIBRARIES RDGeometryLib)
-rdkit_test(testRealValueGrid testRealValueGrid.cpp LINK_LIBRARIES RDGeometryLib DataStructs RDGeneral)
+rdkit_catch_test(testTransforms testTransforms.cpp LINK_LIBRARIES RDGeometryLib )
+rdkit_catch_test(testGrid testGrid.cpp LINK_LIBRARIES RDGeometryLib)
+rdkit_catch_test(testRealValueGrid testRealValueGrid.cpp LINK_LIBRARIES RDGeometryLib DataStructs RDGeneral)
 rdkit_catch_test(geometryTestsCatch catch_tests.cpp
            LINK_LIBRARIES RDGeometryLib)
 
 
-if(RDK_BUILD_PYTHON_WRAPPERS)
+if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
 add_subdirectory(Wrap)
+endif()
+
+if(RDK_BUILD_NANOBIND_WRAPPERS)
+add_subdirectory(nbWrap)
 endif()

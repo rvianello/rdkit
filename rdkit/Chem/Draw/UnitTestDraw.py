@@ -10,12 +10,11 @@
 import os
 import pathlib
 import re
-import sys
 import tempfile
 import unittest
 
 from rdkit import Chem
-from rdkit.Chem import AllChem
+from rdkit.Chem import rdChemReactions
 from rdkit.Chem import Draw
 from rdkit.Chem import rdDepictor
 from rdkit.Chem import rdMolDescriptors
@@ -180,6 +179,24 @@ class TestCase(unittest.TestCase):
     svg = Draw.MolsToGridImage(mols, legends=legends, molsPerRow=3, subImgSize=(300, 300),
                                useSVG=True, drawOptions=dopts)
     self.assertIn("class='note'", svg)
+
+  def testEmptyGrids(self):
+    # an empty input gives an image one row high (see github #1829)
+    svg = Draw.MolsToGridImage([], useSVG=True)
+    self.assertIn("width='600px' height='200px'", svg)
+    svg = Draw.MolsMatrixToGridImage([], useSVG=True)
+    self.assertIn("width='200px' height='200px'", svg)
+    svg = Draw.MolsMatrixToGridImage([[]], useSVG=True)
+    self.assertIn("width='200px' height='200px'", svg)
+    svg = Draw.DrawMorganEnvs([], useSVG=True)
+    self.assertIn("width='450px' height='150px'", svg)
+    svg = Draw.DrawRDKitEnvs([], useSVG=True)
+    self.assertIn("width='450px' height='150px'", svg)
+    if hasattr(rdMolDraw2D, 'MolDraw2DCairo'):
+      img = Draw.MolsToGridImage(tuple())
+      self.assertEqual(img.size, (600, 200))
+      png = Draw.MolsToGridImage([], returnPNG=True)
+      self.assertTrue(png.startswith(b'\x89PNG'))
 
   def testMolsMatrixToLinear(self):
     mols, molsPerRow, legends, highlightAtomLists, highlightBondLists = Draw._MolsNestedToLinear(
@@ -384,7 +401,7 @@ class TestCase(unittest.TestCase):
 
   def testDrawReaction(self):
     # this shouldn't throw an exception...
-    rxn = AllChem.ReactionFromSmarts(
+    rxn = rdChemReactions.ReactionFromSmarts(
       "[c;H1:3]1:[c:4]:[c:5]:[c;H1:6]:[c:7]2:[nH:8]:[c:9]:[c;H1:1]:[c:2]:1:2.O=[C:10]1[#6;H2:11][#6;H2:12][N:13][#6;H2:14][#6;H2:15]1>>[#6;H2:12]3[#6;H1:11]=[C:10]([c:1]1:[c:9]:[n:8]:[c:7]2:[c:6]:[c:5]:[c:4]:[c:3]:[c:2]:1:2)[#6;H2:15][#6;H2:14][N:13]3"
     )
     _ = Draw.ReactionToImage(rxn, useSVG=True)
@@ -416,6 +433,95 @@ class TestCase(unittest.TestCase):
     bitId = 1236726849
     # this should run without generating an exception:
     Draw.DrawMorganBit(mol, bitId, info)
+
+  def testSVGHighlightColor(self):
+    mol = Chem.MolFromSmiles('CCC')
+    options = rdMolDraw2D.MolDrawOptions()
+    options.setHighlightColour((0, 0, 1))
+    with tempfile.TemporaryDirectory() as tmpdir:
+      filename = pathlib.Path(tmpdir) / 'mol.svg'
+      for useFile in (False, True):
+        for opts in (None, options):
+          defaultColor = '#FF7F7F' if opts is None else '#0000FF'
+          for kwargs, expected in (({}, defaultColor), ({'highlightColor': None}, defaultColor),
+                                   ({'highlightColor': (0, 1, 0)}, '#00FF00'),
+                                   ({'highlightColor': (0, 0, 0)}, '#000000')):
+            with self.subTest(useFile=useFile, options=opts is not None, kwargs=kwargs):
+              if useFile:
+                Draw.MolToFile(mol, filename, highlightAtoms=[0, 1], highlightBonds=[0],
+                               options=opts, **kwargs)
+                svg = filename.read_text()
+              else:
+                svg = Draw.MolToSVG(mol, highlightAtoms=[0, 1], highlightBonds=[0],
+                                   drawOptions=opts, **kwargs)
+              for atom in (0, 1):
+                self.assertRegex(svg, rf"<ellipse[^>]*class='atom-{atom}'[^>]*fill:{expected};")
+              self.assertRegex(svg, rf"<path class='bond-0 [^']+'[^>]*fill:{expected};")
+              self.assertEqual(tuple(options.getHighlightColour()), (0, 0, 1, 1))
+
+  @unittest.skipIf(not hasattr(rdMolDraw2D, 'MolDraw2DCairo'), 'Skipping cairo test')
+  def testPNGFileHighlightColor(self):
+    from PIL import Image
+
+    mol = Chem.MolFromSmiles('CCC')
+    options = rdMolDraw2D.MolDrawOptions()
+    options.setHighlightColour((0, 0, 1))
+    with tempfile.TemporaryDirectory() as tmpdir:
+      filename = pathlib.Path(tmpdir) / 'mol.png'
+      for kwargs in ({}, {'highlightColor': None}, {'highlightColor': (0, 1, 0)}):
+        with self.subTest(kwargs=kwargs):
+          Draw.MolToFile(mol, filename, highlightAtoms=[0, 1], highlightBonds=[0],
+                         options=options, **kwargs)
+          expected = Draw.MolToImage(mol, highlightAtoms=[0, 1], highlightBonds=[0],
+                                     options=options, **kwargs)
+          with Image.open(filename) as actual:
+            self.assertEqual(actual.size, expected.size)
+            self.assertEqual(actual.convert('RGB').tobytes(), expected.convert('RGB').tobytes())
+          self.assertEqual(tuple(options.getHighlightColour()), (0, 0, 1, 1))
+
+  def testMolToSVG(self):
+    smiles = "c1ccccc1"
+    mol = Chem.MolFromSmiles(smiles)
+    svg = Draw.MolToSVG(mol)
+    self.assertTrue(svg)
+
+  def testMolToSVGWedgeBonds(self):
+    mol = Chem.MolFromSmiles('C[C@H](F)Cl')
+    wedge = r"<path class='bond-\d+ [^']+'[^>]*style='fill:#[0-9A-Fa-f]{6};"
+    self.assertRegex(Draw.MolToSVG(mol), wedge)
+    self.assertNotRegex(Draw.MolToSVG(mol, wedgeBonds=False), wedge)
+
+  def testMolToFileSVGWedgeBonds(self):
+    mol = Chem.MolFromSmiles('C[C@H](F)Cl')
+    wedge = r"<path class='bond-\d+ [^']+'[^>]*style='fill:#[0-9A-Fa-f]{6};"
+    with tempfile.TemporaryDirectory() as tmpdir:
+      filename = pathlib.Path(tmpdir) / 'mol.svg'
+      Draw.MolToFile(mol, filename)
+      self.assertRegex(filename.read_text(), wedge)
+      Draw.MolToFile(mol, filename, wedgeBonds=False)
+      self.assertNotRegex(filename.read_text(), wedge)
+
+  def testHighlightMatch(self):
+    smiles = "c1ccc(C)c(C)c1C"
+    mol = Chem.MolFromSmiles(smiles)
+
+    # a case where we should not have bond highlights (single atom matches):
+    qry = Chem.MolFromSmarts("[cH1]")
+    matches = mol.GetSubstructMatches(qry)
+    self.assertEqual(len(matches), 3)
+    svg = Draw.DrawMolWithMatches(mol, matches, qry=qry, doPNG=False)
+    # make sure we don't have bond highlights between the highlighted atoms:
+    self.assertIsNone(re.search(r'bond-0 atom-0 atom-1.*fill:#FF7F7F\;', svg))
+    self.assertIsNone(re.search(r'bond-1 atom-1 atom-2.*fill:#FF7F7F\;', svg))
+
+    # a case where we should have bond highlights:
+    qry = Chem.MolFromSmarts("[cH1][cH1]")
+    matches = mol.GetSubstructMatches(qry)
+    self.assertEqual(len(matches), 2)
+    svg = Draw.DrawMolWithMatches(mol, matches, qry=qry, doPNG=False)
+    # make sure we *do* have bond highlights between the highlighted atoms:
+    self.assertIsNotNone(re.search(r'bond-0 atom-0 atom-1.*fill:#FF7F7F\;', svg))
+    self.assertIsNotNone(re.search(r'bond-1 atom-1 atom-2.*fill:#FF7F7F\;', svg))
 
 
 if __name__ == '__main__':

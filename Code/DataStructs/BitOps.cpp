@@ -1,4 +1,3 @@
-// $Id$
 //
 //  Copyright (C) 2003-2012 greg Landrum and Rational Discovery LLC
 //
@@ -9,8 +8,10 @@
 //  of the RDKit source tree.
 //
 #include "BitVects.h"
+#include <cstdint>
 #include "BitOps.h"
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <iostream>
 #include <RDGeneral/StreamOps.h>
@@ -290,7 +291,7 @@ double TanimotoSimilarity(const T1 &bv1, const T2 &bv2) {
   }
   unsigned int total = bv1.getNumOnBits() + bv2.getNumOnBits();
   if (total == 0) {
-    return 1.0;
+    return 0.0;
   }
   unsigned int common = NumOnBitsInCommon(bv1, bv2);
   return (double)common / (double)(total - common);
@@ -304,8 +305,11 @@ double TverskySimilarity(const T1 &bv1, const T2 &bv2, double a, double b) {
     throw ValueErrorException("BitVects must be same length");
   }
   double x = NumOnBitsInCommon(bv1, bv2);
-  double y = bv1.getNumOnBits();
-  double z = bv2.getNumOnBits();
+  auto y = bv1.getNumOnBits();
+  auto z = bv2.getNumOnBits();
+  if (y == 0 || z == 0) {
+    return 0.0;
+  }
   double denom = a * y + b * z + (1 - a - b) * x;
   if (denom == 0.0) {
     return 1.0;
@@ -368,10 +372,13 @@ double SokalSimilarity(const T1 &bv1, const T2 &bv2) {
     throw ValueErrorException("BitVects must be same length");
   }
   double x = NumOnBitsInCommon(bv1, bv2);
-  double y = bv1.getNumOnBits();
-  double z = bv2.getNumOnBits();
+  auto y = bv1.getNumOnBits();
+  auto z = bv2.getNumOnBits();
+  if (y == 0 || z == 0) {
+    return 0.0;
+  }
 
-  return x / (2 * y + 2 * z - 3 * x);
+  return x / (2. * y + 2. * z - 3. * x);
 }
 
 template <typename T1, typename T2>
@@ -390,16 +397,6 @@ double McConnaugheySimilarity(const T1 &bv1, const T2 &bv2) {
   }
 }
 
-template <typename T>
-inline T tmin(T v1, T v2) {
-  return std::min(v2, v1);
-}
-
-template <typename T>
-inline T tmax(T v1, T v2) {
-  return std::max(v2, v1);
-}
-
 template <typename T1, typename T2>
 double AsymmetricSimilarity(const T1 &bv1, const T2 &bv2) {
   if (bv1.getNumBits() != bv2.getNumBits()) {
@@ -409,7 +406,7 @@ double AsymmetricSimilarity(const T1 &bv1, const T2 &bv2) {
   double y = bv1.getNumOnBits();
   double z = bv2.getNumOnBits();
 
-  double min = tmin(y, z);
+  double min = std::min(y, z);
   if (min > 0.0) {
     return x / min;
   } else {
@@ -426,7 +423,7 @@ double BraunBlanquetSimilarity(const T1 &bv1, const T2 &bv2) {
   double y = bv1.getNumOnBits();
   double z = bv2.getNumOnBits();
 
-  double max = tmax(y, z);
+  double max = std::max(y, z);
   if (max > 0.0) {
     return x / max;
   } else {
@@ -439,6 +436,7 @@ double RusselSimilarity(const T1 &bv1, const T2 &bv2) {
   if (bv1.getNumBits() != bv2.getNumBits()) {
     throw ValueErrorException("BitVects must be same length");
   }
+
   double x = NumOnBitsInCommon(bv1, bv2);
   return x / bv1.getNumBits();
 }
@@ -449,8 +447,12 @@ double RogotGoldbergSimilarity(const T1 &bv1, const T2 &bv2) {
     throw ValueErrorException("BitVects must be same length");
   }
   double x = NumOnBitsInCommon(bv1, bv2);
-  double y = bv1.getNumOnBits();
-  double z = bv2.getNumOnBits();
+  auto y = bv1.getNumOnBits();
+  auto z = bv2.getNumOnBits();
+  if (y == 0 || z == 0) {
+    return 0.0;
+  }
+
   double l = bv1.getNumBits();
   double d = l - y - z + x;
 
@@ -900,14 +902,14 @@ template RDKIT_DATASTRUCTS_EXPORT void UpdateBitVectFromBinaryText(
 #include <intrin.h>
 #ifdef _WIN64
 #define BUILTIN_POPCOUNT_INSTR __popcnt64
-using BUILTIN_POPCOUNT_TYPE = boost::uint64_t;
+using BUILTIN_POPCOUNT_TYPE = std::uint64_t;
 #else
 #define BUILTIN_POPCOUNT_INSTR __popcnt
 using BUILTIN_POPCOUNT_TYPE = std::uint32_t;
 #endif
 #else
 #define BUILTIN_POPCOUNT_INSTR __builtin_popcountll
-using BUILTIN_POPCOUNT_TYPE = boost::uint64_t;
+using BUILTIN_POPCOUNT_TYPE = std::uint64_t;
 #endif
 
 // the Bitmap Tanimoto and Dice similarity code is adapted
@@ -926,7 +928,23 @@ static int byte_popcounts[] = {
     2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6, 3, 4, 4, 5, 4, 5, 5, 6,
     4, 5, 5, 6, 5, 6, 6, 7, 3, 4, 4, 5, 4, 5, 5, 6, 4, 5, 5, 6, 5, 6, 6, 7,
     4, 5, 5, 6, 5, 6, 6, 7, 5, 6, 6, 7, 6, 7, 7, 8};
+
+#ifdef RDK_OPTIMIZE_POPCNT
+// The bitmaps are not necessarily aligned (they can, for example, point into a
+// memory-mapped file or an Arrow buffer), so we can't just cast the pointers.
+// Compilers turn this memcpy into a single load instruction.
+// Indexing chunks of bytes is equivalent to using fp + idx * sizeof(res), but
+// clang unrolls the loop in CalcBitmapNumBitsInCommon() less with that form,
+// which makes similarity calculations measurably slower.
+inline BUILTIN_POPCOUNT_TYPE loadPopcountWord(const unsigned char *fp,
+                                              size_t idx) {
+  BUILTIN_POPCOUNT_TYPE res;
+  using Chunk = unsigned char[sizeof(res)];
+  std::memcpy(&res, reinterpret_cast<const Chunk *>(fp)[idx], sizeof(res));
+  return res;
 }
+#endif
+}  // namespace
 unsigned int CalcBitmapPopcount(const unsigned char *afp, unsigned int nBytes) {
   PRECONDITION(afp, "no afp");
   unsigned int popcount = 0;
@@ -938,7 +956,7 @@ unsigned int CalcBitmapPopcount(const unsigned char *afp, unsigned int nBytes) {
   unsigned int eidx = nBytes / sizeof(BUILTIN_POPCOUNT_TYPE);
   for (unsigned int i = 0; i < eidx; ++i) {
     popcount += static_cast<unsigned int>(
-        BUILTIN_POPCOUNT_INSTR(((BUILTIN_POPCOUNT_TYPE *)afp)[i]));
+        BUILTIN_POPCOUNT_INSTR(loadPopcountWord(afp, i)));
   }
   for (unsigned int i = eidx * sizeof(BUILTIN_POPCOUNT_TYPE); i < nBytes; ++i) {
     popcount += byte_popcounts[afp[i]];
@@ -961,7 +979,7 @@ unsigned int CalcBitmapNumBitsInCommon(const unsigned char *afp,
   BUILTIN_POPCOUNT_TYPE eidx = nBytes / sizeof(BUILTIN_POPCOUNT_TYPE);
   for (BUILTIN_POPCOUNT_TYPE i = 0; i < eidx; ++i) {
     intersect_popcount += static_cast<unsigned int>(BUILTIN_POPCOUNT_INSTR(
-        ((BUILTIN_POPCOUNT_TYPE *)afp)[i] & ((BUILTIN_POPCOUNT_TYPE *)bfp)[i]));
+        loadPopcountWord(afp, i) & loadPopcountWord(bfp, i)));
   }
   for (BUILTIN_POPCOUNT_TYPE i = eidx * sizeof(BUILTIN_POPCOUNT_TYPE);
        i < nBytes; ++i) {
@@ -985,9 +1003,9 @@ double CalcBitmapTanimoto(const unsigned char *afp, const unsigned char *bfp,
   BUILTIN_POPCOUNT_TYPE eidx = nBytes / sizeof(BUILTIN_POPCOUNT_TYPE);
   for (BUILTIN_POPCOUNT_TYPE i = 0; i < eidx; ++i) {
     union_popcount += static_cast<unsigned int>(BUILTIN_POPCOUNT_INSTR(
-        ((BUILTIN_POPCOUNT_TYPE *)afp)[i] | ((BUILTIN_POPCOUNT_TYPE *)bfp)[i]));
+        loadPopcountWord(afp, i) | loadPopcountWord(bfp, i)));
     intersect_popcount += static_cast<unsigned int>(BUILTIN_POPCOUNT_INSTR(
-        ((BUILTIN_POPCOUNT_TYPE *)afp)[i] & ((BUILTIN_POPCOUNT_TYPE *)bfp)[i]));
+        loadPopcountWord(afp, i) & loadPopcountWord(bfp, i)));
   }
   for (BUILTIN_POPCOUNT_TYPE i = eidx * sizeof(BUILTIN_POPCOUNT_TYPE);
        i < nBytes; ++i) {
@@ -1018,11 +1036,11 @@ double CalcBitmapDice(const unsigned char *afp, const unsigned char *bfp,
   BUILTIN_POPCOUNT_TYPE eidx = nBytes / sizeof(BUILTIN_POPCOUNT_TYPE);
   for (BUILTIN_POPCOUNT_TYPE i = 0; i < eidx; ++i) {
     a_popcount += static_cast<unsigned int>(
-        BUILTIN_POPCOUNT_INSTR(((BUILTIN_POPCOUNT_TYPE *)afp)[i]));
+        BUILTIN_POPCOUNT_INSTR(loadPopcountWord(afp, i)));
     b_popcount += static_cast<unsigned int>(
-        BUILTIN_POPCOUNT_INSTR(((BUILTIN_POPCOUNT_TYPE *)bfp)[i]));
+        BUILTIN_POPCOUNT_INSTR(loadPopcountWord(bfp, i)));
     intersect_popcount += static_cast<unsigned int>(BUILTIN_POPCOUNT_INSTR(
-        ((BUILTIN_POPCOUNT_TYPE *)afp)[i] & ((BUILTIN_POPCOUNT_TYPE *)bfp)[i]));
+        loadPopcountWord(afp, i) & loadPopcountWord(bfp, i)));
   }
   for (BUILTIN_POPCOUNT_TYPE i = eidx * sizeof(BUILTIN_POPCOUNT_TYPE);
        i < nBytes; ++i) {
@@ -1054,11 +1072,11 @@ double CalcBitmapTversky(const unsigned char *afp, const unsigned char *bfp,
   BUILTIN_POPCOUNT_TYPE eidx = nBytes / sizeof(BUILTIN_POPCOUNT_TYPE);
   for (BUILTIN_POPCOUNT_TYPE i = 0; i < eidx; ++i) {
     intersect_popcount += static_cast<unsigned int>(BUILTIN_POPCOUNT_INSTR(
-        ((BUILTIN_POPCOUNT_TYPE *)afp)[i] & ((BUILTIN_POPCOUNT_TYPE *)bfp)[i]));
+        loadPopcountWord(afp, i) & loadPopcountWord(bfp, i)));
     acount += static_cast<unsigned int>(
-        BUILTIN_POPCOUNT_INSTR(((BUILTIN_POPCOUNT_TYPE *)afp)[i]));
+        BUILTIN_POPCOUNT_INSTR(loadPopcountWord(afp, i)));
     bcount += static_cast<unsigned int>(
-        BUILTIN_POPCOUNT_INSTR(((BUILTIN_POPCOUNT_TYPE *)bfp)[i]));
+        BUILTIN_POPCOUNT_INSTR(loadPopcountWord(bfp, i)));
   }
   for (BUILTIN_POPCOUNT_TYPE i = eidx * sizeof(BUILTIN_POPCOUNT_TYPE);
        i < nBytes; ++i) {
@@ -1089,9 +1107,9 @@ bool CalcBitmapAllProbeBitsMatch(const unsigned char *probe,
 #else
   unsigned int eidx = nBytes / sizeof(BUILTIN_POPCOUNT_TYPE);
   for (unsigned int i = 0; i < eidx; ++i) {
-    if (BUILTIN_POPCOUNT_INSTR(((BUILTIN_POPCOUNT_TYPE *)probe)[i] &
-                               ((BUILTIN_POPCOUNT_TYPE *)ref)[i]) !=
-        BUILTIN_POPCOUNT_INSTR(((BUILTIN_POPCOUNT_TYPE *)probe)[i])) {
+    if (BUILTIN_POPCOUNT_INSTR(loadPopcountWord(probe, i) &
+                               loadPopcountWord(ref, i)) !=
+        BUILTIN_POPCOUNT_INSTR(loadPopcountWord(probe, i))) {
       return false;
     }
   }

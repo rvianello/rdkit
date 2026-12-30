@@ -40,7 +40,7 @@ namespace RxnOps {
 // molFileRLabel ==> unsigned int
 namespace {
 template <class T>
-T getMaxProp(ChemicalReaction &rxn, const std::string &prop) {
+T getMaxProp(ChemicalReaction &rxn, const std::string_view &prop) {
   T max_atom = (T)0;
   for (auto it = rxn.beginReactantTemplates(); it != rxn.endReactantTemplates();
        ++it) {
@@ -130,7 +130,7 @@ struct AtomInfo {
 
   void setRLabel(unsigned int rlabel) {
     PRECONDITION(atom, "Internal error in SanitizeRxn - null atom");
-    auto &mol = dynamic_cast<RWMol &>(atom->getOwningMol());
+    auto &mol = static_cast<RWMol &>(atom->getOwningMol());
 
     QueryAtom qatom(*atom);
     qatom.setProp(common_properties::_MolFileRLabel, rlabel);
@@ -149,14 +149,6 @@ struct AtomInfo {
     atom->setProp(common_properties::molAtomMapNumber, map);
   }
 };
-
-std::string makeReactantErrorMessage(const std::string &error,
-                                     const AtomInfo &at) {
-  std::ostringstream str;
-  str << error << " for reactant idx: " << at.templateIdx
-      << " atom: " << at.atom->getIdx();
-  return str.str();
-}
 
 std::string makeProductErrorMessage(const std::string &error,
                                     const AtomInfo &at) {
@@ -300,11 +292,12 @@ void fixReactantTemplateAromaticity(ChemicalReaction &rxn) {
   unsigned int ops;
   for (auto it = rxn.beginReactantTemplates(); it != rxn.endReactantTemplates();
        ++it) {
-    auto *rw = dynamic_cast<RWMol *>(it->get());
+    auto *rw = static_cast<RWMol *>(it->get());
     if (rw) {
       sanitizeMol(*rw, ops, MolOps::SANITIZE_SETAROMATICITY);
-    } else
-      PRECONDITION(rw, "Oops, not really a RWMol?");
+    } else {
+      PRECONDITION(rw, "Oops, invalid pointer");
+    }
   }
 }
 
@@ -358,11 +351,12 @@ void fixHs(ChemicalReaction &rxn) {
   const bool mergeUnmappedOnly = true;
   for (auto it = rxn.beginReactantTemplates(); it != rxn.endReactantTemplates();
        ++it) {
-    auto *rw = dynamic_cast<RWMol *>(it->get());
+    auto *rw = static_cast<RWMol *>(it->get());
     if (rw) {
       MolOps::mergeQueryHs(*rw, mergeUnmappedOnly);
-    } else
+    } else {
       PRECONDITION(rw, "Oops, not really an RWMol?");
+    }
   }
 }
 
@@ -372,8 +366,9 @@ void adjustTemplates(const MOL_SPTR_VECT &templates,
     auto *rw = dynamic_cast<RWMol *>(templ.get());
     if (rw) {
       adjustQueryProperties(*rw, &params);
-    } else
+    } else {
       PRECONDITION(rw, "Oops, not really a RWMol?");
+    }
   }
 }
 void sanitizeRxn(ChemicalReaction &rxn, unsigned int &operationsThatFailed,
@@ -415,17 +410,17 @@ void sanitizeRxn(ChemicalReaction &rxn,
 void sanitizeRxnAsMols(ChemicalReaction &rxn, unsigned int sanitizeOps) {
   for (auto &mol : rxn.getReactants()) {
     unsigned int operationThatFailed;
-    MolOps::sanitizeMol(*dynamic_cast<RWMol *>(mol.get()), operationThatFailed,
+    MolOps::sanitizeMol(*static_cast<RWMol *>(mol.get()), operationThatFailed,
                         sanitizeOps);
   }
   for (auto &mol : rxn.getAgents()) {
     unsigned int operationThatFailed;
-    MolOps::sanitizeMol(*dynamic_cast<RWMol *>(mol.get()), operationThatFailed,
+    MolOps::sanitizeMol(*static_cast<RWMol *>(mol.get()), operationThatFailed,
                         sanitizeOps);
   }
   for (auto &mol : rxn.getProducts()) {
     unsigned int operationThatFailed;
-    MolOps::sanitizeMol(*dynamic_cast<RWMol *>(mol.get()), operationThatFailed,
+    MolOps::sanitizeMol(*static_cast<RWMol *>(mol.get()), operationThatFailed,
                         sanitizeOps);
   }
 }

@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2020 Schrödinger, LLC
+//  Copyright (C) 2020-2025 Schrödinger, LLC and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -8,41 +8,64 @@
 //  of the RDKit source tree.
 //
 
-#include <bitset>
+#include <algorithm>
 #include <list>
+#include <ranges>
 #include <string>
+#include <type_traits>
 #include <vector>
 
-#include <strstream>
-
-#include <catch2/catch_all.hpp>
-
-#include <GraphMol/MolOps.h>
-#include <GraphMol/Chirality.h>
-#include <GraphMol/SmilesParse/SmilesParse.h>
-#include <GraphMol/SmilesParse/SmilesWrite.h>
-#include <GraphMol/FileParsers/FileParsers.h>
-#include <GraphMol/MarvinParse/MarvinParser.h>
-#include <GraphMol/test_fixtures.h>
-#include <GraphMol/Substruct/SubstructMatch.h>
+#ifdef RDK_TEST_MULTITHREADED
+#include <csignal>
+#include <thread>
+#include <chrono>
+#endif
 
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/algorithm/string.hpp>
 #include <RDGeneral/BoostEndInclude.h>
+#include <RDGeneral/Exceptions.h>
+
+#include <catch2/catch_all.hpp>
+
+#include <GraphMol/Atropisomers.h>
+#include <GraphMol/Chirality.h>
+#include <GraphMol/MarvinParse/MarvinParser.h>
+#include <GraphMol/MolOps.h>
+#include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/SmilesParse/SmilesWrite.h>
+#include <GraphMol/FileParsers/FileParsers.h>
+#include <GraphMol/Substruct/SubstructMatch.h>
+#include <GraphMol/test_fixtures.h>
 
 #include "CIPLabeler.h"
 #include "Digraph.h"
 #include "rules/Pairlist.h"
 #include "rules/Rule1a.h"
 #include "rules/Rule2.h"
+#include "rules/Rule6.h"
+#include "rules/Rules.h"
 
 #include "CIPMol.h"
 
 using namespace RDKit;
 using namespace RDKit::CIPLabeler;
 
-std::string toBinaryString(PairList::pairing_t value) {
-  return std::bitset<PairList::numPairingBits>(value).to_string();
+static_assert(std::is_constructible_v<Digraph, const CIPMol &, Atom *>);
+static_assert(!std::is_constructible_v<Digraph, CIPMol &&, Atom *>);
+static_assert(!std::is_constructible_v<Digraph, const CIPMol &&, Atom *>);
+
+TEST_CASE("Rules eagerly initializes its composite sorter", "[accurateCIP]") {
+  const Rule1a standaloneRule;
+  REQUIRE(standaloneRule.getSorter());
+  CHECK(standaloneRule.getSorter()->getRules() ==
+        std::vector<const SequenceRule *>{&standaloneRule});
+
+  const Rules rules({new Rule1a});
+
+  REQUIRE(rules.getSorter());
+  CHECK(rules.getSorter()->getRules() ==
+        std::vector<const SequenceRule *>{&rules});
 }
 
 TEST_CASE("Descriptor lists", "[accurateCIP]") {
@@ -60,57 +83,6 @@ TEST_CASE("Descriptor lists", "[accurateCIP]") {
     CHECK(descriptors.add(Descriptor::R));
     CHECK(descriptors.add(Descriptor::S));
   }
-  SECTION("Pairing") {
-    REQUIRE(descriptors.getPairing() == 0);
-
-    CHECK("0000000000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    descriptors.add(Descriptor::R);
-    CHECK("0000000000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    // like
-    descriptors.add(Descriptor::R);
-    CHECK("0100000000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    // like
-    descriptors.add(Descriptor::R);
-    CHECK("0110000000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    // unlike
-    descriptors.add(Descriptor::S);
-    CHECK("0110000000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    // like
-    descriptors.add(Descriptor::R);
-    CHECK("0110100000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    // like
-    descriptors.add(Descriptor::R);
-    CHECK("0110110000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    // like
-    descriptors.add(Descriptor::R);
-    CHECK("0110111000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    // unlike
-    descriptors.add(Descriptor::S);
-    CHECK("0110111000000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-
-    // like
-    descriptors.add(Descriptor::R);
-    CHECK("0110111010000000000000000000000000000000000000000000000000000000" ==
-          toBinaryString(descriptors.getPairing()));
-  }
-
   SECTION("pairRM") {
     PairList list1 = PairList();
     PairList list2 = PairList();
@@ -125,6 +97,26 @@ TEST_CASE("Descriptor lists", "[accurateCIP]") {
     CHECK(list1.toString() == "R:llu");
     CHECK(list2.toString() == "R:uul");
   }
+}
+
+TEST_CASE("Iteration limit includes the preliminary pass",
+          "[bug][accurateCIP]") {
+  auto mol = "C[C@H](F)Cl"_smiles;
+  REQUIRE(mol);
+
+  CHECK_THROWS_AS(CIPLabeler::assignCIPLabels(*mol, 1),
+                  CIPLabeler::MaxIterationsExceeded);
+
+  // A bounded call must not leave the thread-local budget exhausted for
+  // standalone rule comparisons on the same thread.
+  auto comparisonMol = "COC"_smiles;
+  REQUIRE(comparisonMol);
+  CIPLabeler::CIPMol cipmol(*comparisonMol);
+  Digraph digraph(cipmol, cipmol.getAtom(1));
+  auto origin = digraph.getOriginalRoot();
+  auto edges = origin->getEdges();
+  Rule1a rule;
+  CHECK_NOTHROW(rule.getSorter()->prioritize(origin, edges));
 }
 
 void check_incoming_edge_count(Node *root) {
@@ -204,6 +196,109 @@ TEST_CASE("Digraph", "[accurateCIP]") {
   REQUIRE(current_root->getAtom()->getIdx() == new_root_idx);
 
   check_incoming_edge_count(current_root);
+}
+
+TEST_CASE("Digraph safety limits", "[accurateCIP]") {
+  SECTION("visit distances do not wrap on long paths") {
+    RWMol mol;
+    constexpr auto chain_length = 260u;
+    for (auto i = 0u; i < chain_length; ++i) {
+      auto atom = new Atom(6);
+      atom->setNoImplicit(true);
+      mol.addAtom(atom, true, true);
+      if (i != 0u) {
+        mol.addBond(i - 1, i, Bond::SINGLE);
+      }
+    }
+
+    CIPLabeler::CIPMol cipmol(mol);
+    Digraph graph(cipmol, cipmol.getAtom(0));
+    expandAll(graph);
+
+    CHECK(graph.getNumNodes() == chain_length);
+    const auto terminal_nodes =
+        graph.getNodes(cipmol.getAtom(chain_length - 1));
+    REQUIRE(terminal_nodes.size() == 1);
+    CHECK(terminal_nodes.front()->getDistance() == chain_length);
+  }
+
+  SECTION("node cap applies to each insertion") {
+    auto mol = "C"_smiles;
+    CIPLabeler::CIPMol cipmol(*mol);
+    Digraph graph(cipmol, cipmol.getAtom(0));
+
+    constexpr auto max_node_count = 100000;
+    for (auto i = 1; i < max_node_count; ++i) {
+      graph.addNode({}, nullptr, boost::rational<int>(1), 1,
+                    Node::IMPL_HYDROGEN);
+    }
+    CHECK(graph.getNumNodes() == max_node_count);
+    CHECK_THROWS_AS(graph.addNode({}, nullptr, boost::rational<int>(1), 1,
+                                  Node::IMPL_HYDROGEN),
+                    TooManyNodesException);
+    CHECK(graph.getNumNodes() == max_node_count);
+  }
+}
+
+TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
+  SECTION("negative resonance component gets one final fraction") {
+    auto mol = "[CH-]1C=CC=C1"_smiles;
+    CIPLabeler::CIPMol cipmol(*mol);
+
+    for (const auto atom : mol->atoms()) {
+      const auto &frac = cipmol.getFractionalAtomicNum(atom);
+      CHECK(frac.numerator() == 24);
+      CHECK(frac.denominator() == 5);
+      CHECK(frac.value() == boost::rational<int>(24, 5));
+      CHECK(frac.isAveraged());
+    }
+  }
+
+  SECTION("unreduced denominator remains available to graph expansion") {
+    auto mol = "[CH-]1C=C1"_smiles;
+    CIPLabeler::CIPMol cipmol(*mol);
+
+    for (const auto atom : mol->atoms()) {
+      const auto &frac = cipmol.getFractionalAtomicNum(atom);
+      CHECK(frac.numerator() == 12);
+      CHECK(frac.denominator() == 3);
+      CHECK(frac.value() == boost::rational<int>(4, 1));
+      CHECK(frac.isAveraged());
+    }
+
+    Digraph graph(cipmol, cipmol.getAtom(1));
+    Node *negative_node = nullptr;
+    for (const auto edge : graph.getOriginalRoot()->getEdges()) {
+      if (edge->isBeg(graph.getOriginalRoot()) &&
+          edge->getEnd()->getAtom() == cipmol.getAtom(0) &&
+          !edge->getEnd()->isDuplicate()) {
+        negative_node = edge->getEnd();
+        break;
+      }
+    }
+    REQUIRE(negative_node != nullptr);
+
+    int bond_duplicates = 0;
+    for (const auto edge : negative_node->getEdges()) {
+      const auto end = edge->getEnd();
+      if (edge->isBeg(negative_node) && end->isSet(Node::BOND_DUPLICATE)) {
+        ++bond_duplicates;
+        CHECK(end->getAtomicNumFraction() == boost::rational<int>(4, 1));
+      }
+    }
+    CHECK(bond_duplicates == 1);
+  }
+
+  SECTION("typed atom outside the ring two-core is relaxed") {
+    auto mol = "[N-]1CCC1"_smiles;
+    CIPLabeler::CIPMol cipmol(*mol);
+
+    const auto &frac = cipmol.getFractionalAtomicNum(cipmol.getAtom(0));
+    CHECK(frac.numerator() == 7);
+    CHECK(frac.denominator() == 1);
+    CHECK(frac.value() == boost::rational<int>(7, 1));
+    CHECK_FALSE(frac.isAveraged());
+  }
 }
 
 TEST_CASE("Rule1a", "[accurateCIP]") {
@@ -330,6 +425,32 @@ TEST_CASE("Rule2", "[accurateCIP]") {
 
     CHECK(rule.getSorter()->prioritize(origin, edges).isUnique());
   }
+
+  SECTION("Unknown isotope falls back to its mass number") {
+    auto mol = "[999C]O[14C]"_smiles;
+    CIPLabeler::CIPMol cipmol(*mol);
+    Digraph g(cipmol, cipmol.getAtom(1));
+    auto origin = g.getOriginalRoot();
+    auto edges = origin->getEdges();
+    REQUIRE(edges.size() == 2);
+
+    Edge *unknown = nullptr;
+    Edge *known = nullptr;
+    for (auto edge : edges) {
+      if (edge->getEnd()->getMassNum() == 999) {
+        unknown = edge;
+      } else if (edge->getEnd()->getMassNum() == 14) {
+        known = edge;
+      }
+    }
+    REQUIRE(unknown);
+    REQUIRE(known);
+    CHECK(unknown->getEnd()->getAtomicMass() == Catch::Approx(999.0));
+
+    Rule2 rule;
+    CHECK(rule.compare(unknown, known) > 0);
+    CHECK(rule.compare(known, unknown) < 0);
+  }
 }
 
 TEST_CASE("Tetrahedral assignment", "[accurateCIP]") {
@@ -340,7 +461,9 @@ TEST_CASE("Tetrahedral assignment", "[accurateCIP]") {
   chiral_atom->clearProp(common_properties::_CIPCode);
   REQUIRE(chiral_atom->getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW);
 
+  CHECK(!mol->hasProp(common_properties::_CIPComputed));
   CIPLabeler::assignCIPLabels(*mol);
+  CHECK(mol->hasProp(common_properties::_CIPComputed));
 
   std::string chirality;
   CHECK(chiral_atom->getPropIfPresent(common_properties::_CIPCode, chirality));
@@ -348,6 +471,10 @@ TEST_CASE("Tetrahedral assignment", "[accurateCIP]") {
 }
 
 TEST_CASE("Double bond stereo assignment", "[accurateCIP]") {
+  auto useLegacy = GENERATE(true, false);
+  UseLegacyStereoPerceptionFixture fx(useLegacy);
+  CAPTURE(useLegacy);
+
   auto mol = R"(CC\C(\C(\C)=N\O)=N\O)"_smiles;  // VS013
   REQUIRE(mol->getNumAtoms() == 9);
 
@@ -355,8 +482,15 @@ TEST_CASE("Double bond stereo assignment", "[accurateCIP]") {
   auto bond_2 = mol->getBondWithIdx(6);
   REQUIRE(bond_1->getBondType() == Bond::DOUBLE);
   REQUIRE(bond_2->getBondType() == Bond::DOUBLE);
-  REQUIRE(bond_1->getStereo() == Bond::STEREOE);
-  REQUIRE(bond_2->getStereo() == Bond::STEREOZ);
+  if (useLegacy) {
+    CHECK(bond_1->getStereo() == Bond::STEREOE);
+    CHECK(bond_2->getStereo() == Bond::STEREOZ);
+  } else {
+    CHECK(bond_1->getStereo() == Bond::STEREOTRANS);
+    CHECK(bond_1->getStereoAtoms() == std::vector<int>({2, 6}));
+    CHECK(bond_2->getStereo() == Bond::STEREOTRANS);
+    CHECK(bond_2->getStereoAtoms() == std::vector<int>({1, 8}));
+  }
 
   CIPLabeler::assignCIPLabels(*mol);
 
@@ -376,6 +510,7 @@ TEST_CASE("phosphine and arsine chirality", "[accurateCIP]") {
       {"C[P@@H]C1CCCCC1", "S"}};
 
   for (const auto &ref : mols) {
+    INFO(ref.first);
     std::unique_ptr<RWMol> mol{SmilesToMol(ref.first)};
     REQUIRE(mol);
     CIPLabeler::assignCIPLabels(*mol);
@@ -402,7 +537,7 @@ TEST_CASE("assign specific atoms and bonds", "[accurateCIP]") {
     atom5->clearProp(common_properties::_CIPCode);
 
     boost::dynamic_bitset<> atoms(mol->getNumAtoms());
-    boost::dynamic_bitset<> bonds;
+    boost::dynamic_bitset<> bonds(mol->getNumBonds());
     atoms.set(1);
     CIPLabeler::assignCIPLabels(*mol, atoms, bonds);
 
@@ -410,6 +545,7 @@ TEST_CASE("assign specific atoms and bonds", "[accurateCIP]") {
     CHECK(atom1->getPropIfPresent(common_properties::_CIPCode, chirality));
     CHECK(chirality == "S");
     CHECK(!atom5->hasProp(common_properties::_CIPCode));
+    CHECK(!mol->hasProp(common_properties::_CIPComputed));
   }
   SECTION("Assign bonds") {
     auto mol = R"(C\C=C\C=C/C)"_smiles;
@@ -424,7 +560,7 @@ TEST_CASE("assign specific atoms and bonds", "[accurateCIP]") {
     REQUIRE(!bond1->hasProp(common_properties::_CIPCode));
     REQUIRE(!bond3->hasProp(common_properties::_CIPCode));
 
-    boost::dynamic_bitset<> atoms;
+    boost::dynamic_bitset<> atoms(mol->getNumAtoms());
     boost::dynamic_bitset<> bonds(mol->getNumBonds());
     bonds.set(3);
     CIPLabeler::assignCIPLabels(*mol, atoms, bonds);
@@ -433,6 +569,177 @@ TEST_CASE("assign specific atoms and bonds", "[accurateCIP]") {
     CHECK(!bond1->hasProp(common_properties::_CIPCode));
     CHECK(bond3->getPropIfPresent(common_properties::_CIPCode, stereo));
     CHECK(stereo == "Z");
+    CHECK(!mol->hasProp(common_properties::_CIPComputed));
+  }
+  SECTION("Selected pseudoasymmetric center uses unselected dependencies") {
+    auto mol = "C\\C=C/[C@@H](\\C=C\\O)[C@H](C)[C@H](\\C=C/C)\\C=C\\O"_smiles;
+    REQUIRE(mol);
+
+    for (auto atom : mol->atoms()) {
+      atom->clearProp(common_properties::_CIPCode);
+      atom->clearProp(common_properties::_CIPNeighborOrder);
+    }
+    for (auto bond : mol->bonds()) {
+      bond->clearProp(common_properties::_CIPCode);
+      bond->clearProp(common_properties::_CIPNeighborOrder);
+    }
+    mol->clearProp(common_properties::_CIPComputed);
+
+    boost::dynamic_bitset<> atoms(mol->getNumAtoms());
+    boost::dynamic_bitset<> bonds(mol->getNumBonds());
+    atoms.set(7);
+    CIPLabeler::assignCIPLabels(*mol, atoms, bonds);
+
+    CHECK(!mol->getAtomWithIdx(3)->hasProp(common_properties::_CIPCode));
+    CHECK(mol->getAtomWithIdx(7)->getProp<std::string>(
+              common_properties::_CIPCode) == "r");
+    CHECK(!mol->getAtomWithIdx(9)->hasProp(common_properties::_CIPCode));
+    CHECK(!mol->hasProp(common_properties::_CIPComputed));
+  }
+  SECTION("Selection bitsets are validated") {
+    auto mol = "C[C@H](F)Cl"_smiles;
+    REQUIRE(mol);
+
+    boost::dynamic_bitset<> noBonds(mol->getNumBonds());
+    boost::dynamic_bitset<> wrongAtoms(mol->getNumAtoms() + 1);
+    wrongAtoms.set(1);
+    CHECK_THROWS_AS(CIPLabeler::assignCIPLabels(*mol, wrongAtoms, noBonds),
+                    Invar::Invariant);
+
+    boost::dynamic_bitset<> noAtoms(mol->getNumAtoms());
+    boost::dynamic_bitset<> wrongBonds(mol->getNumBonds() + 1);
+    wrongBonds.set(0);
+    CHECK_THROWS_AS(CIPLabeler::assignCIPLabels(*mol, noAtoms, wrongBonds),
+                    Invar::Invariant);
+  }
+}
+
+TEST_CASE("CIP label property lifecycle", "[accurateCIP]") {
+  SECTION("Full assignment clears a center whose tag was removed") {
+    auto mol = "C[C@H](F)Cl"_smiles;
+    REQUIRE(mol);
+    auto atom = mol->getAtomWithIdx(1);
+
+    CIPLabeler::assignCIPLabels(*mol);
+    REQUIRE(atom->hasProp(common_properties::_CIPCode));
+    REQUIRE(atom->hasProp(common_properties::_CIPNeighborOrder));
+
+    atom->setChiralTag(Atom::CHI_UNSPECIFIED);
+    CIPLabeler::assignCIPLabels(*mol);
+    CHECK(!atom->hasProp(common_properties::_CIPCode));
+    CHECK(!atom->hasProp(common_properties::_CIPNeighborOrder));
+    CHECK(mol->hasProp(common_properties::_CIPComputed));
+  }
+
+  SECTION(
+      "Full assignment clears ranked neighbors when a center becomes tied") {
+    auto mol = "C[C@H](F)Cl"_smiles;
+    REQUIRE(mol);
+    auto atom = mol->getAtomWithIdx(1);
+
+    CIPLabeler::assignCIPLabels(*mol);
+    REQUIRE(atom->hasProp(common_properties::_CIPCode));
+    REQUIRE(atom->hasProp(common_properties::_CIPNeighborOrder));
+
+    mol->getAtomWithIdx(2)->setAtomicNum(17);
+    CIPLabeler::assignCIPLabels(*mol);
+    CHECK(!atom->hasProp(common_properties::_CIPCode));
+    CHECK(!atom->hasProp(common_properties::_CIPNeighborOrder));
+  }
+
+  SECTION("Full assignment clears a bond whose stereo flag was removed") {
+    auto mol = "F/C=C/Cl"_smiles;
+    REQUIRE(mol);
+    auto bond = mol->getBondWithIdx(1);
+
+    CIPLabeler::assignCIPLabels(*mol);
+    REQUIRE(bond->hasProp(common_properties::_CIPCode));
+    REQUIRE(bond->hasProp(common_properties::_CIPNeighborOrder));
+
+    bond->setStereo(Bond::STEREONONE);
+    CIPLabeler::assignCIPLabels(*mol);
+    CHECK(!bond->hasProp(common_properties::_CIPCode));
+    CHECK(!bond->hasProp(common_properties::_CIPNeighborOrder));
+  }
+
+  SECTION("Partial assignment clears only selected output state") {
+    auto mol = "C[C@H](F)Cl"_smiles;
+    REQUIRE(mol);
+    auto selected = mol->getAtomWithIdx(0);
+    auto unselected = mol->getAtomWithIdx(1);
+    selected->setProp(common_properties::_CIPCode, std::string("stale"));
+    selected->setProp(common_properties::_CIPNeighborOrder,
+                      std::vector<unsigned int>{1}, true);
+    unselected->setProp(common_properties::_CIPCode, std::string("keep"));
+
+    boost::dynamic_bitset<> atoms(mol->getNumAtoms());
+    boost::dynamic_bitset<> bonds(mol->getNumBonds());
+    atoms.set(0);
+    CIPLabeler::assignCIPLabels(*mol, atoms, bonds);
+
+    CHECK(!selected->hasProp(common_properties::_CIPCode));
+    CHECK(!selected->hasProp(common_properties::_CIPNeighborOrder));
+    CHECK(unselected->getProp<std::string>(common_properties::_CIPCode) ==
+          "keep");
+    CHECK(!mol->hasProp(common_properties::_CIPComputed));
+  }
+}
+
+TEST_CASE("Malformed stereo markers are ignored safely", "[accurateCIP]") {
+  SECTION("Tetrahedral atom with too few carriers") {
+    auto mol = "CF"_smiles;
+    REQUIRE(mol);
+    auto atom = mol->getAtomWithIdx(0);
+    atom->setChiralTag(Atom::CHI_TETRAHEDRAL_CW);
+    atom->setProp(common_properties::_CIPCode, std::string("stale"));
+    CHECK_NOTHROW(CIPLabeler::assignCIPLabels(*mol));
+    CHECK(!atom->hasProp(common_properties::_CIPCode));
+    CHECK(!atom->hasProp(common_properties::_CIPNeighborOrder));
+  }
+
+  SECTION("Cis/trans marker on a single bond") {
+    auto mol = "CCCC"_smiles;
+    REQUIRE(mol);
+    auto bond = mol->getBondBetweenAtoms(1, 2);
+    REQUIRE(bond);
+    REQUIRE(bond->getBondType() == Bond::SINGLE);
+
+    const auto beginCarrier = bond->getBeginAtomIdx() == 1 ? 0u : 3u;
+    const auto endCarrier = bond->getEndAtomIdx() == 2 ? 3u : 0u;
+    bond->setStereoAtoms(beginCarrier, endCarrier);
+    bond->setStereo(Bond::STEREOCIS);
+    bond->setProp(common_properties::_CIPCode, std::string("stale"));
+    CHECK_NOTHROW(CIPLabeler::assignCIPLabels(*mol));
+    CHECK(!bond->hasProp(common_properties::_CIPCode));
+    CHECK(!bond->hasProp(common_properties::_CIPNeighborOrder));
+  }
+
+  SECTION("Double bond with invalid stereo atom indexes") {
+    auto mol = "FC=CCl"_smiles;
+    REQUIRE(mol);
+    auto bond = mol->getBondWithIdx(1);
+    REQUIRE(bond->getBondType() == Bond::DOUBLE);
+    auto &stereoAtoms = bond->getStereoAtoms();
+    stereoAtoms.clear();
+    stereoAtoms.push_back(mol->getNumAtoms() + 1);
+    stereoAtoms.push_back(3);
+    bond->setStereo(Bond::STEREOCIS);
+    bond->setProp(common_properties::_CIPCode, std::string("stale"));
+
+    CHECK_NOTHROW(CIPLabeler::assignCIPLabels(*mol));
+    CHECK(!bond->hasProp(common_properties::_CIPCode));
+    CHECK(!bond->hasProp(common_properties::_CIPNeighborOrder));
+  }
+
+  SECTION("Invalid atropisomer marker") {
+    auto mol = "CC"_smiles;
+    REQUIRE(mol);
+    auto bond = mol->getBondWithIdx(0);
+    bond->setStereo(Bond::STEREOATROPCW);
+    bond->setProp(common_properties::_CIPCode, std::string("stale"));
+    CHECK_NOTHROW(CIPLabeler::assignCIPLabels(*mol));
+    CHECK(!bond->hasProp(common_properties::_CIPCode));
+    CHECK(!bond->hasProp(common_properties::_CIPNeighborOrder));
   }
 }
 
@@ -470,6 +777,22 @@ TEST_CASE("para-stereochemistry", "[accurateCIP]") {
     CHECK(mol->getAtomWithIdx(9)->getPropIfPresent(common_properties::_CIPCode,
                                                    chirality));
     CHECK(chirality == "S");
+  }
+  SECTION("auxiliary stereochem beyond initial expansion") {
+    // The label on atom 12 depends on the chirality at
+    // atom 2. The label on atom 9 depends on the label of
+    // atom 12. Atom 2 is not reached in the initial
+    // expansion to score atom 9
+    auto mol = "CC[C@H](C)CCCCC[C@H]1CC[C@@H](C)CC1"_smiles;
+    CIPLabeler::assignCIPLabels(*mol);
+
+    std::string chirality;
+    CHECK(mol->getAtomWithIdx(2)->getProp<std::string>(
+              common_properties::_CIPCode) == "S");
+    CHECK(mol->getAtomWithIdx(9)->getProp<std::string>(
+              common_properties::_CIPCode) == "s");
+    CHECK(mol->getAtomWithIdx(12)->getProp<std::string>(
+              common_properties::_CIPCode) == "S");
   }
 }
 TEST_CASE("para-stereochemistry2", "[accurateCIP]") {
@@ -608,10 +931,34 @@ TEST_CASE("GitHub Issue #5142", "[bug][accurateCIP]") {
   CIPLabeler::assignCIPLabels(*mol);
 }
 
-TEST_CASE("CIP max iterations test", "[accurateCIP]") {
-  SECTION("Exceeds max iterations") {
-    std::string molBlock = R"(
-  Mrv2117 11112217353D          
+auto view_labels(const ROMol &mol) {
+  std::stringstream msg;
+  std::string label;
+  for (auto a : mol.atoms()) {
+    if (a->getPropIfPresent(common_properties::_CIPCode, label)) {
+      msg << a->getIdx() << label << ' ';
+    }
+  }
+  for (auto b : mol.bonds()) {
+    if (b->getPropIfPresent(common_properties::_CIPCode, label)) {
+      msg << b->getBeginAtomIdx() << '=' << b->getEndAtomIdx() << label << ' ';
+    }
+  }
+  return msg.str();
+}
+
+TEST_CASE("Bad skip side", "[accurateCIP]") {
+  auto m1 = "C1CC[C@H]2C/C(=C3\\C[C@H]4CCCC[C@H]4C3)C[C@H]2C1"_smiles;
+  CIPLabeler::assignCIPLabels(*m1);
+  CHECK("3S 8R 13S 16R 5=6E " == view_labels(*m1));
+  auto m2 = "C1/C(=C2\\C[C@H]3CCCC[C@H]3C2)C[C@H]2CCCC[C@@H]12"_smiles;
+  CIPLabeler::assignCIPLabels(*m2);
+  CHECK("4R 9S 12R 17S 1=2E " == view_labels(*m2));
+}
+
+TEST_CASE("Test early termination of CIP calculation", "[accurateCIP]") {
+  constexpr const char *molBlock = R"(
+  Mrv2117 11112217353D
 
  40 50  0  0  0  0            999 V2000
     7.5483   -7.7451   -3.3419 H   0  0  0  0  0  0  0  0  0  0  0  0
@@ -708,9 +1055,11 @@ M  END
 
   )";
 
-    auto mol =
-        std::unique_ptr<RDKit::RWMol>(MolBlockToMol(molBlock, true, false));
-    REQUIRE(mol);
+  v2::FileParsers::MolFileParserParams params{.sanitize = false};
+  auto mol = v2::FileParsers::MolFromMolBlock(molBlock, params);
+  REQUIRE(mol);
+
+  SECTION("Exceeds max iterations") {
     CHECK_THROWS_AS(CIPLabeler::assignCIPLabels(*mol, 100000),
                     CIPLabeler::MaxIterationsExceeded);
 
@@ -719,6 +1068,28 @@ M  END
     CHECK_THROWS_AS(CIPLabeler::assignCIPLabels(*mol, 100000),
                     CIPLabeler::MaxIterationsExceeded);
   }
+#ifdef RDK_TEST_MULTITHREADED
+  SECTION("Ctrl+c interruption") {
+    using namespace std::chrono_literals;
+
+    // create one thread for assignCIPLabels...
+    std::thread cgThread([&mol]() {
+      // give the calculation a while to run (~15 seconds on my laptop)
+      // but still make sure it won't run forever
+      constexpr size_t maxIterations = 8000000;
+      CIPLabeler::assignCIPLabels(*mol, maxIterations);
+    });
+    // ... then another one to raise SIGINT
+    std::thread interruptThread([]() {
+      // sleep for a bit to allow for a few iterations, but not enough to
+      // hit maxIterations and trigger the exception
+      std::this_thread::sleep_for(100ms);
+      std::raise(SIGINT);
+    });
+    cgThread.join();
+    interruptThread.join();
+  }
+#endif
 }
 
 void testOneAtropIsomerMandP(std::string inputText, const std::string &expected,
@@ -737,7 +1108,7 @@ void testOneAtropIsomerMandP(std::string inputText, const std::string &expected,
   REQUIRE(mol);
   CIPLabeler::assignCIPLabels(*mol, 100000);
 
-  std::ostrstream out;
+  std::ostringstream out;
   bool foundOne = false;
   for (auto bond : mol->bonds()) {
     if (bond->hasProp(common_properties::_CIPCode)) {
@@ -750,8 +1121,6 @@ void testOneAtropIsomerMandP(std::string inputText, const std::string &expected,
   if (!foundOne) {
     out << "none ";
   }
-  out << std::ends;
-
   CHECK(out.str() == expected);
 }
 
@@ -1230,4 +1599,298 @@ M  END
     }
     CHECK(thisVal == "M");
   }
+}
+
+TEST_CASE("Resolve easy CIP labels first", "[accurateCIP]") {
+  constexpr const char *molBlock = R"(
+     RDKit          3D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 44 54 0 0 1
+M  V30 BEGIN ATOM
+M  V30 1 H 7.548300 -7.745100 -3.341900 0
+M  V30 2 H 9.398400 -5.879200 -3.431800 0
+M  V30 3 C 9.339900 -6.542500 -1.989800 0 CFG=2
+M  V30 4 H 8.682000 -3.942500 -1.647400 0
+M  V30 5 H 5.816300 -7.103400 -1.663500 0
+M  V30 6 H 6.572200 -4.734300 -0.630400 0
+M  V30 7 C 7.170100 -7.238000 -0.889000 0 CFG=1
+M  V30 8 H 11.830000 -6.976500 -2.554400 0
+M  V30 9 C 10.663100 -7.169000 -1.537500 0 CFG=1
+M  V30 10 H 11.407700 -9.523900 -2.147200 0
+M  V30 11 H 11.900600 -10.013900 0.472200 0
+M  V30 12 C 10.660000 -8.874900 0.291400 0 CFG=2
+M  V30 13 H 12.513600 -5.911500 -0.419000 0
+M  V30 14 H 12.533800 -7.840600 1.437900 0
+M  V30 15 H 8.698100 -8.865400 3.417700 0
+M  V30 16 H 9.404600 -10.690700 1.714300 0
+M  V30 17 C 9.318500 -9.310600 0.970000 0 CFG=1
+M  V30 18 H 7.495800 -10.807500 -0.178300 0
+M  V30 19 H 6.555200 -7.878000 2.698300 0
+M  V30 20 H 5.852200 -9.114700 0.451400 0
+M  V30 21 C 7.160100 -8.299700 0.235300 0 CFG=2
+M  V30 22 C 7.577400 -7.598900 1.570000 0 CFG=1
+M  V30 23 C 10.647193 -4.032680 0.167792 0 CFG=1
+M  V30 24 C 11.080800 -6.489400 -0.198200 0 CFG=2
+M  V30 25 C 8.912300 -5.469900 -0.942400 0 CFG=1
+M  V30 26 C 8.915500 -8.232900 2.018400 0 CFG=2
+M  V30 27 C 11.076600 -7.551300 0.914700 0 CFG=1
+M  V30 28 H 10.678000 -6.985700 3.302100 0
+M  V30 29 C 7.586100 -5.893900 -0.266700 0 CFG=2
+M  V30 30 H 6.997300 -5.059700 1.987500 0
+M  V30 31 C 9.319300 -5.842900 1.504800 0 CFG=2
+M  V30 32 H 9.474000 -4.717300 2.574300 0
+M  V30 33 C 9.980900 -7.145700 1.981100 0 CFG=1
+M  V30 34 C 7.827000 -6.124500 1.248300 0 CFG=2
+M  V30 35 C 10.002300 -5.430800 0.136600 0
+M  V30 36 C 8.912500 -8.938500 -1.473700 0 CFG=2
+M  V30 37 C 8.237400 -9.352200 -0.117300 0
+M  V30 38 C 10.411600 -8.646100 -1.214800 0 CFG=1
+M  V30 39 H 8.772600 -9.975800 -2.504700 0
+M  V30 40 C 8.257700 -7.625000 -1.947800 0 CFG=2
+M  V30 41 O 9.665066 -3.068040 0.472747 0
+M  V30 42 Cl 11.932408 -3.993449 1.420272 0
+M  V30 43 H 11.083087 -3.811232 -0.806404 0
+M  V30 44 H 10.067077 -2.196484 0.492191 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 3 2 CFG=3
+M  V30 2 1 7 5 CFG=3
+M  V30 3 1 9 3
+M  V30 4 1 9 8 CFG=3
+M  V30 5 1 12 11 CFG=3
+M  V30 6 1 17 12
+M  V30 7 1 17 16 CFG=1
+M  V30 8 1 21 7
+M  V30 9 1 21 20 CFG=1
+M  V30 10 1 22 19 CFG=1
+M  V30 11 1 22 21
+M  V30 12 1 24 9
+M  V30 13 1 24 13 CFG=3
+M  V30 14 1 25 3
+M  V30 15 1 25 4 CFG=3
+M  V30 16 1 26 15 CFG=1
+M  V30 17 1 26 17
+M  V30 18 1 26 22
+M  V30 19 1 27 12
+M  V30 20 1 27 14 CFG=1
+M  V30 21 1 27 24
+M  V30 22 1 29 6 CFG=1
+M  V30 23 1 29 7
+M  V30 24 1 29 25
+M  V30 25 1 31 32 CFG=1
+M  V30 26 1 33 26
+M  V30 27 1 33 27
+M  V30 28 1 33 28 CFG=1
+M  V30 29 1 33 31
+M  V30 30 1 34 22
+M  V30 31 1 34 29
+M  V30 32 1 34 30 CFG=1
+M  V30 33 1 34 31
+M  V30 34 1 35 23
+M  V30 35 1 35 24
+M  V30 36 1 35 25
+M  V30 37 1 35 31
+M  V30 38 1 37 17
+M  V30 39 1 37 18
+M  V30 40 1 37 21
+M  V30 41 1 37 36
+M  V30 42 1 38 9
+M  V30 43 1 38 10 CFG=3
+M  V30 44 1 38 12
+M  V30 45 1 38 36
+M  V30 46 1 36 39 CFG=3
+M  V30 47 1 40 1 CFG=3
+M  V30 48 1 40 3
+M  V30 49 1 40 7
+M  V30 50 1 40 36
+M  V30 51 1 41 23
+M  V30 52 1 42 23
+M  V30 53 1 23 43 CFG=3
+M  V30 54 1 44 41
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+$$$$
+)";
+
+  // The mol is a modification of the one in the above test
+  // "CIP max iterations test"
+  v2::FileParsers::MolFileParserParams params{.sanitize = false};
+  auto mol = v2::FileParsers::MolFromMolBlock(molBlock, params);
+
+  REQUIRE(mol);
+  // Leave enough of the global budget for the preliminary pass to visit the
+  // easy center before the difficult centers exhaust the remaining budget.
+  REQUIRE_THROWS_AS(CIPLabeler::assignCIPLabels(*mol, 100000),
+                    CIPLabeler::MaxIterationsExceeded);
+
+  auto at = mol->getAtomWithIdx(22);
+  REQUIRE(at->getChiralTag() == Atom::ChiralType::CHI_TETRAHEDRAL_CW);
+
+  // This will fail if this chiral center is not resolved first (which
+  // depends on the order of the atoms in the molBlock).
+  CHECK(at->getProp<std::string>(common_properties::_CIPCode) == "S");
+}
+
+// Do we annotate/label the molecule with the ranks of their neighbors?
+TEST_CASE("neighbor_annotations", "[basic]") {
+  SECTION("chirality") {
+    auto mol = R"(C1C[C@H](C)C(=O)C[C@H]1O)"_smiles;
+    REQUIRE(mol);
+
+    auto a = mol->getAtomWithIdx(2);
+    REQUIRE(a->getChiralTag() != Atom::CHI_UNSPECIFIED);
+
+    CIPLabeler::assignCIPLabels(*mol, 100);
+
+    std::vector<unsigned int> ranked_anchors;
+    REQUIRE(a->getPropIfPresent(common_properties::_CIPNeighborOrder,
+                                ranked_anchors) == true);
+    CHECK(ranked_anchors == std::vector<unsigned int>{4, 1, 3});
+  }
+
+  SECTION("bond_stereo") {
+    auto mol = R"(C/C=C(C)/N)"_smiles;
+    REQUIRE(mol);
+
+    auto b = mol->getBondWithIdx(1);
+    REQUIRE(b->getBondType() == Bond::DOUBLE);
+
+    b->setStereoAtoms(0, 3);
+    auto &stereo_atoms1 = mol->getBondWithIdx(1)->getStereoAtoms();
+    CHECK(stereo_atoms1[0] == 0);
+    CHECK(stereo_atoms1[1] == 3);
+
+    CIPLabeler::assignCIPLabels(*mol, 100);
+
+    std::vector<unsigned int> ranked_anchors;
+    REQUIRE(b->getPropIfPresent(common_properties::_CIPNeighborOrder,
+                                ranked_anchors) == true);
+    CHECK(ranked_anchors == std::vector<unsigned int>{0, 4});
+  }
+
+  SECTION("atropisomer") {
+    auto mol = R"(
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 13 14 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C -2.488395 0.189263 0.000000 0
+M  V30 2 C -1.189356 0.939262 0.000000 0
+M  V30 3 C -1.189356 2.439262 0.000000 0
+M  V30 4 C -2.488395 3.189262 0.000000 0
+M  V30 5 C -3.787433 2.439262 0.000000 0
+M  V30 6 N -3.787433 0.939262 0.000000 0
+M  V30 7 C -2.488395 -1.310738 0.000000 0
+M  V30 8 N -3.701920 -2.192416 0.000000 0
+M  V30 9 N -3.238394 -3.619001 0.000000 0
+M  V30 10 C -1.738395 -3.619001 0.000000 0
+M  V30 11 C -1.274869 -2.192416 0.000000 0
+M  V30 12 C 0.109682 0.189263 0.000000 0
+M  V30 13 C -5.128505 -1.728890 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 2 2 3
+M  V30 3 1 3 4
+M  V30 4 2 4 5
+M  V30 5 1 5 6
+M  V30 6 2 6 1
+M  V30 7 1 1 7
+M  V30 8 1 8 9
+M  V30 9 2 9 10
+M  V30 10 1 10 11
+M  V30 11 2 11 7
+M  V30 12 1 7 8 CFG=1
+M  V30 13 1 2 12
+M  V30 14 1 8 13
+M  V30 END BOND
+M  V30 BEGIN COLLECTION
+M  V30 MDLV30/STERAC1 ATOMS=(1 7)
+M  V30 END COLLECTION
+M  V30 END CTAB
+M  END
+$$$$
+)"_ctab;
+    REQUIRE(mol);
+
+    auto b = mol->getBondWithIdx(6);
+    REQUIRE(b->getStereo() == Bond::STEREOATROPCW);
+
+    // Check that reference atoms for the atropisomer bond
+    // are atoms 1 and 7
+    Atropisomers::AtropAtomAndBondVec atomAndBondVecs[2];
+    REQUIRE(
+        Atropisomers::getAtropisomerAtomsAndBonds(b, atomAndBondVecs, *mol));
+
+    REQUIRE(atomAndBondVecs[0].second[0]->getOtherAtomIdx(
+                atomAndBondVecs[0].first->getIdx()) == 1);
+    REQUIRE(atomAndBondVecs[1].second[0]->getOtherAtomIdx(
+                atomAndBondVecs[1].first->getIdx()) == 7);
+
+    CIPLabeler::assignCIPLabels(*mol, 100);
+
+    // ... but the highest ranked anchors are 5 and 7
+    std::vector<unsigned int> ranked_anchors;
+    REQUIRE(b->getPropIfPresent(common_properties::_CIPNeighborOrder,
+                                ranked_anchors) == true);
+    CHECK(ranked_anchors == std::vector<unsigned int>{5, 7});
+  }
+
+  SECTION("_CIPNeighborOrder includes NOATOM") {
+    // This is VS185 in https://cipvalidationsuite.github.io/ValidationSuite/
+    auto mol = R"([2H]/C(=C(/[1H])\[H])/[H])"_smiles;
+    REQUIRE(mol);
+
+    auto b = mol->getBondWithIdx(1);
+    REQUIRE(b->getBondType() == Bond::DOUBLE);
+
+    b->setStereoAtoms(0, 3);
+    auto &stereo_atoms1 = mol->getBondWithIdx(1)->getStereoAtoms();
+    CHECK(stereo_atoms1[0] == 0);
+    CHECK(stereo_atoms1[1] == 3);
+
+    CIPLabeler::assignCIPLabels(*mol, 100);
+
+    std::vector<unsigned int> ranked_anchors;
+    REQUIRE(b->getPropIfPresent(common_properties::_CIPNeighborOrder,
+                                ranked_anchors) == true);
+    CHECK(ranked_anchors == std::vector<unsigned int>{0, Atom::NOATOM});
+  }
+}
+
+TEST_CASE("GitHub #9516: update return values for Rule 6") {
+  auto mol = "C(C)(F)Cl"_smiles;
+  REQUIRE(mol);
+
+  CIPMol cipmol(*mol);
+  Digraph digraph(cipmol, mol->getAtomWithIdx(0));
+  auto root = digraph.getCurrentRoot();
+  auto edges = root->getEdges();
+
+  const auto findEdgeTo = [&mol, &edges](unsigned int atomIdx) {
+    const auto atom = mol->getAtomWithIdx(atomIdx);
+    const auto iter = std::ranges::find_if(
+        edges, [atom](auto edge) { return edge->getEnd()->getAtom() == atom; });
+    REQUIRE(iter != edges.end());
+    return *iter;
+  };
+  const auto refEdge = findEdgeTo(1);
+  const auto otherEdge = findEdgeTo(2);
+  digraph.setRule6Ref(refEdge->getEnd()->getAtom());
+
+  const Rule6 rule;
+  CHECK(rule.compare(refEdge, otherEdge) == +2);
+  CHECK(rule.compare(otherEdge, refEdge) == -2);
+
+  Sort sorter(&rule);
+  std::vector<Edge *> toSort{otherEdge, refEdge};
+  const auto priority = sorter.prioritize(root, toSort, false);
+  CHECK(priority.isUnique());
+  CHECK(priority.isPseudoAsymetric());
+  CHECK(toSort == std::vector<Edge *>{refEdge, otherEdge});
 }

@@ -19,7 +19,6 @@
 #include <RDGeneral/Ranking.h>
 #include <RDGeneral/FileParseException.h>
 #include <RDGeneral/BoostStartInclude.h>
-#include <boost/foreach.hpp>
 #include <boost/algorithm/string.hpp>
 #include <RDGeneral/BoostEndInclude.h>
 
@@ -92,12 +91,15 @@ bool getBondFrameOfReference(const Bond *bond, const Conformer *conf,
 
   // here for 3D conf
 
-  if (xAxis.x > REALLY_SMALL_BOND_LEN || xAxis.y > REALLY_SMALL_BOND_LEN) {
-    zAxis = RDGeom::Point3D(-xAxis.y, xAxis.x,
-                            0);  // temp z axis - used to find yAxis
+  if (fabs(xAxis.x) > REALLY_SMALL_BOND_LEN ||
+      fabs(xAxis.y) > REALLY_SMALL_BOND_LEN) {
+    zAxis = RDGeom::Point3D(
+        0, 0, 1);  // since X or Y value of the new x xaxis is NOT 0, this
+                   // new temp z axis cannnot be colinear with it
   } else {
-    zAxis = RDGeom::Point3D(xAxis.z, xAxis.z,
-                            0);  // temp z axis - used to find yAxis
+    zAxis = RDGeom::Point3D(1, 0, 0);  // since the new x axis is exactly along
+                                       // the (old) z axis, this new temp z axis
+                                       // is NOT colinear with it
   }
 
   yAxis = zAxis.crossProduct(xAxis);
@@ -283,7 +285,7 @@ std::pair<bool, Bond::BondDir> getBondDir(
   return {true, Bond::BondDir::NONE};
 }
 
-bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
+void DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
                                        const Conformer *conf) {
   // the approach is this:
   // we will view the system along the line from the potential atropisomer
@@ -307,7 +309,7 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
   // one vector for each end - each one - should end up with 1 or 2 entries
   AtropAtomAndBondVec atomAndBondVecs[2];
   if (!getAtropisomerAtomsAndBonds(bond, atomAndBondVecs, mol)) {
-    return false;  // not an atropisomer
+    return;  // not an atropisomer
   }
 
   // make sure we do not have wiggle bonds
@@ -315,7 +317,7 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
   for (auto atomAndBondVec : atomAndBondVecs) {
     for (auto endBond : atomAndBondVec.second) {
       if (endBond->getBondDir() == Bond::UNKNOWN) {
-        return false;  // not an atropisomer
+        return;  // not an atropisomer
       }
     }
   }
@@ -341,19 +343,19 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
     std::pair<bool, Bond::BondDir> bond1DirResult;
     bond1DirResult = getBondDir(bond, atomAndBondVecs[0]);
     if (!bond1DirResult.first) {
-      return false;
+      return;
     }
     std::pair<bool, Bond::BondDir> bond2DirResult;
     bond2DirResult = getBondDir(bond, atomAndBondVecs[1]);
     if (!bond2DirResult.first) {
-      return false;
+      return;
     }
     if (bond1DirResult.second == bond2DirResult.second) {
       BOOST_LOG(rdWarningLog)
           << "inconsistent bond wedging for an atropisomer.  Atoms are: "
           << bond->getBeginAtomIdx() << " " << bond->getEndAtomIdx()
           << std::endl;
-      return false;
+      return;
     }
 
     if (bond1DirResult.second == Bond::BEGINWEDGE ||
@@ -364,7 +366,7 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
       bond->setStereo(Bond::BondStereo::STEREOATROPCW);
     }
 
-    return true;
+    return;
   }
 
   // create a frame of reference that has its X-axis along the atrop bond
@@ -375,7 +377,7 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
     BOOST_LOG(rdWarningLog)
         << "Failed to get a frame of reference along an atropisomer bond - atoms are: "
         << bond->getBeginAtomIdx() << " " << bond->getEndAtomIdx() << std::endl;
-    return false;
+    return;
   }
   RDGeom::Point3D bondVecs[2];  // one bond vector from each end of the
                                 // potential atropisomer bond
@@ -395,12 +397,12 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
 
       bondDirResult = getBondDir(bond, atomAndBondVecs[bondAtomIndex]);
       if (!bondDirResult.first) {
-        return false;
+        return;
       }
 
       if (!getAtropIsomerEndVect(atomAndBondVecs[bondAtomIndex], yAxis, zAxis,
                                  conf, bondVecs[bondAtomIndex])) {
-        return false;
+        return;
       }
 
       if (bondDirResult.second == Bond::BEGINWEDGE) {
@@ -453,7 +455,7 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
               << "Both bonds on one end of an atropisomer are on the same side - atoms are: "
               << bond->getBeginAtomIdx() << " " << bond->getEndAtomIdx()
               << std::endl;
-          return false;
+          return;
         }
       }
 
@@ -462,7 +464,7 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
             << "Failed to find a bond on one end of an atropisomer that is NOT co-linear - atoms are: "
             << bond->getBeginAtomIdx() << " " << bond->getEndAtomIdx()
             << std::endl;
-        return false;
+        return;
       }
     }
   }
@@ -477,15 +479,13 @@ bool DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
     BOOST_LOG(rdWarningLog)
         << "The 2 defining bonds for an atropisomer are co-planar - atoms are: "
         << bond->getBeginAtomIdx() << " " << bond->getEndAtomIdx() << std::endl;
-    return false;
+    return;
   }
-
-  return true;
 }
 
 void cleanupAtropisomerStereoGroups(ROMol &mol) {
   std::vector<StereoGroup> newsgs;
-  for (auto sg : mol.getStereoGroups()) {
+  for (const auto &sg : mol.getStereoGroups()) {
     std::vector<Atom *> okatoms;
     std::vector<Bond *> okbonds;
 
@@ -519,10 +519,24 @@ void cleanupAtropisomerStereoGroups(ROMol &mol) {
 }
 
 void detectAtropisomerChirality(ROMol &mol, const Conformer *conf) {
+  detectAtropisomerChirality(mol, conf, true);
+}
+
+void detectAtropisomerChirality(ROMol &mol, const Conformer *conf,
+                                const bool replaceExistingTags) {
   PRECONDITION(conf == nullptr || &(conf->getOwningMol()) == &mol,
                "conformer does not belong to molecule");
 
   std::set<Bond *> bondsToTry;
+
+  if (replaceExistingTags && conf && conf->is3D()) {
+    for (auto bond : mol.bonds()) {
+      if (bond->getStereo() == Bond::BondStereo::STEREOATROPCW ||
+          bond->getStereo() == Bond::BondStereo::STEREOATROPCCW) {
+        bondsToTry.insert(bond);
+      }
+    }
+  }
 
   for (auto bond : mol.bonds()) {
     if (canHaveDirection(*bond) &&
@@ -532,12 +546,32 @@ void detectAtropisomerChirality(ROMol &mol, const Conformer *conf) {
         if (nbrBond == bond) {
           continue;  // a bond is NOT its own neighbor
         }
+        if (!replaceExistingTags &&
+            (nbrBond->getStereo() == Bond::BondStereo::STEREOATROPCW ||
+             nbrBond->getStereo() == Bond::BondStereo::STEREOATROPCCW)) {
+          continue;
+        }
         bondsToTry.insert(nbrBond);
       }
     }
   }
 
-  bool foundAtrop = false;
+  if (replaceExistingTags) {
+    for (auto bond : bondsToTry) {
+      if (bond->getStereo() == Bond::BondStereo::STEREOATROPCW ||
+          bond->getStereo() == Bond::BondStereo::STEREOATROPCCW) {
+        bond->setStereo(Bond::BondStereo::STEREONONE);
+      }
+    }
+  }
+
+  if (bondsToTry.empty()) {
+    return;
+  }
+
+  // First, do a simple check with TotalDegree to see if any bonds might be
+  // candidates before doing the expensive hybridization calculation.
+  bool anyBondPassesDegreeCheck = false;
   for (auto bondToTry : bondsToTry) {
     if (bondToTry->getBeginAtom()->needsUpdatePropertyCache()) {
       bondToTry->getBeginAtom()->updatePropertyCache(false);
@@ -545,22 +579,52 @@ void detectAtropisomerChirality(ROMol &mol, const Conformer *conf) {
     if (bondToTry->getEndAtom()->needsUpdatePropertyCache()) {
       bondToTry->getEndAtom()->updatePropertyCache(false);
     }
-    if (bondToTry->getBondType() != Bond::SINGLE ||
-        bondToTry->getStereo() == Bond::BondStereo::STEREOANY ||
-        bondToTry->getBeginAtom()->getTotalDegree() < 2 ||
-        bondToTry->getEndAtom()->getTotalDegree() < 2 ||
-        bondToTry->getBeginAtom()->getTotalDegree() > 3 ||
-        bondToTry->getEndAtom()->getTotalDegree() > 3) {
-      continue;
-    }
 
-    if (DetectAtropisomerChiralityOneBond(bondToTry, mol, conf)) {
-      foundAtrop = true;
+    if (bondToTry->getBondType() == Bond::SINGLE &&
+        bondToTry->getStereo() != Bond::BondStereo::STEREOANY &&
+        bondToTry->getBeginAtom()->getTotalDegree() >= 2 &&
+        bondToTry->getBeginAtom()->getTotalDegree() <= 3 &&
+        bondToTry->getEndAtom()->getTotalDegree() >= 2 &&
+        bondToTry->getEndAtom()->getTotalDegree() <= 3) {
+      anyBondPassesDegreeCheck = true;
+      break;
     }
   }
 
-  if (foundAtrop) {
-    cleanupAtropisomerStereoGroups(mol);
+  if (!anyBondPassesDegreeCheck) {
+    return;
+  }
+
+  // defer cache update on the whole mol unless we actually have bonds to try
+  // we need to do an update on the whole mol and not just incident atoms
+  // because we need to calculate hybridization, which is non-local
+  bool needsUpdate =
+      mol.needsUpdatePropertyCache() ||
+      std::any_of(mol.atoms().begin(), mol.atoms().end(), [](const auto atom) {
+        return atom->getAtomicNum() != 0 &&
+               atom->getHybridization() == Atom::HybridizationType::UNSPECIFIED;
+      });
+  if (needsUpdate) {
+    mol.updatePropertyCache(false);
+    MolOps::setConjugation(mol);
+    MolOps::setHybridization(mol);
+  }
+
+  for (auto bondToTry : bondsToTry) {
+    if (bondToTry->getBondType() != Bond::SINGLE ||
+        bondToTry->getStereo() == Bond::BondStereo::STEREOANY ||
+        // before, we checked only on totalDegree = 2 or 3,
+        // but this causes false positives for something like a chiral sulfoxide
+        // since the S is tetrahedral (sp3) but has only 3 substituents.
+        // the hybridization code relies on totalDegree,
+        // but modified to include and making sure to include conjugation
+        // so while this is more expensive per molecule, it is closer to intent
+        bondToTry->getBeginAtom()->getHybridization() != Atom::SP2 ||
+        bondToTry->getEndAtom()->getHybridization() != Atom::SP2) {
+      continue;
+    }
+
+    DetectAtropisomerChiralityOneBond(bondToTry, mol, conf);
   }
 }
 void getAllAtomIdsForStereoGroup(
@@ -613,7 +677,7 @@ bool WedgeBondFromAtropisomerOneBondNoConf(
 
   for (auto atomAndBondVec : atomAndBondVecs) {
     for (auto endBond : atomAndBondVec.second) {
-      if (endBond->getBondDir() == Bond::UNKNOWN) {
+      if (Chirality::detail::hasUnknownStereoAnnotation(endBond)) {
         return false;  // not an atropisomer)
       }
     }
@@ -776,7 +840,7 @@ bool WedgeBondFromAtropisomerOneBond2d(
 
   for (auto atomAndBondVec : atomAndBondVecs) {
     for (auto endBond : atomAndBondVec.second) {
-      if (endBond->getBondDir() == Bond::UNKNOWN) {
+      if (Chirality::detail::hasUnknownStereoAnnotation(endBond)) {
         return false;  // not an atropisomer)
       }
     }
@@ -997,7 +1061,7 @@ bool WedgeBondFromAtropisomerOneBond3d(
 
   for (auto atomAndBondVecs : atomAndBondVecs) {
     for (auto endBond : atomAndBondVecs.second) {
-      if (endBond->getBondDir() == Bond::UNKNOWN) {
+      if (Chirality::detail::hasUnknownStereoAnnotation(endBond)) {
         return false;  // not an atropisomer)
       }
     }
@@ -1057,7 +1121,7 @@ bool WedgeBondFromAtropisomerOneBond3d(
       // to be used for a chiral center
 
       if (!canHaveDirection(*bondToTry) ||
-          wedgeBonds.find(bond->getIdx()) != wedgeBonds.end()) {
+          wedgeBonds.find(bondToTry->getIdx()) != wedgeBonds.end()) {
         continue;  // must be a single bond and not already spoken
                    // for by a chiral center
       }

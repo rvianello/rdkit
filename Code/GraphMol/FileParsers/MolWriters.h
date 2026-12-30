@@ -14,13 +14,13 @@
 
 #include <RDGeneral/types.h>
 
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <boost/noncopyable.hpp>
-
 #ifdef RDK_BUILD_MAEPARSER_SUPPORT
+// Do not replace this with #include <maeparser/Writer.hpp> :
+// on static builds with locally-built maeparser the header
+// won't be installed, breaking 3rd party code using this.
 namespace schrodinger {
 namespace mae {
 class Writer;
@@ -34,8 +34,11 @@ namespace RDKit {
 
 static int defaultConfId = -1;
 
-class RDKIT_FILEPARSERS_EXPORT MolWriter : private boost::noncopyable {
+class RDKIT_FILEPARSERS_EXPORT MolWriter {
  public:
+  MolWriter() = default;
+  MolWriter(const MolWriter &) = delete;
+  MolWriter &operator=(const MolWriter &) = delete;
   virtual ~MolWriter() {}
   virtual void write(const ROMol &mol, int confId = defaultConfId) = 0;
   virtual void flush() = 0;

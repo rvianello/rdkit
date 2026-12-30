@@ -13,7 +13,8 @@
 #ifdef RDK_BUILD_YAEHMOP_SUPPORT
 #include <YAeHMOP/EHTTools.h>
 #endif
-#include <iostream>
+#include <algorithm>
+#include <limits>
 #include <vector>
 #include <numeric>
 #include <cmath>
@@ -25,6 +26,7 @@
 #include <boost/multiprecision/cpp_int.hpp>
 #include <RDGeneral/BoostEndInclude.h>
 #include <GraphMol/FileParsers/ProximityBonds.h>
+#include <RDGeneral/ControlCHandler.h>
 
 typedef boost::adjacency_list<boost::vecS, boost::vecS, boost::undirectedS>
     Graph;
@@ -76,7 +78,6 @@ std::vector<unsigned int> possibleValences(
     const RDKit::Atom *atom,
     const std::unordered_map<int, std::vector<unsigned int>> &atomicValence) {
   auto atomNum = atom->getAtomicNum() - atom->getFormalCharge();
-  auto numBonds = atom->getDegree();
 
   std::vector<unsigned int> avalences;
   auto valences = atomicValence.find(atomNum);
@@ -89,38 +90,80 @@ std::vector<unsigned int> possibleValences(
       }
     }
   }
-  std::vector<unsigned int> possible;
-  for (const auto &valence : avalences) {
-    if (numBonds <= valence) {
-      possible.push_back(valence);
-    }
-  }
-  return possible;
+  return avalences;
 }
 
 LazyCartesianProduct<unsigned int> getValenceCombinations(
-    const RDKit::RWMol &mol) {
+    const RDKit::RWMol &mol, size_t iterations = 100) {
   auto numAtoms = mol.getNumAtoms();
   const std::unordered_map<int, std::vector<unsigned int>> atomicValence = {
-      {1, {1}},  {5, {3, 4}}, {6, {4}},     {7, {3, 4}},     {8, {2, 1, 3}},
-      {9, {1}},  {14, {4}},   {15, {5, 3}}, {16, {6, 3, 2}}, {17, {1}},
+      {1, {1}},  {5, {3, 4}}, {6, {4}},     {7, {3, 4}},        {8, {2, 1, 3}},
+      {9, {1}},  {14, {4}},   {15, {5, 3}}, {16, {6, 3, 2, 1}}, {17, {1}},
       {32, {4}}, {35, {1}},   {53, {1}}};
-  std::vector<std::vector<unsigned int>> possible(numAtoms);
-  for (unsigned int i = 0; i < numAtoms; i++) {
-    possible[i] = possibleValences(mol.getAtomWithIdx(i), atomicValence);
-    if (possible[i].empty()) {
-      const auto atom = mol.getAtomWithIdx(i);
-      std::vector<unsigned int> valences =
-          atomicValence.at(atom->getAtomicNum());
+
+  std::vector<std::vector<unsigned int>> curPossible(numAtoms);
+  std::vector<std::vector<unsigned int>> newPossible(numAtoms);
+
+  for (size_t i = 0; i < numAtoms; i++) {
+    auto valences = possibleValences(mol.getAtomWithIdx(i), atomicValence);
+    if (valences.empty()) {
+      auto atom = mol.getAtomWithIdx(i);
       std::stringstream ss;
-      ss << "Valence of atom " << i << " is " << atom->getDegree()
-         << ", which is larger than the allowed maximum, "
-         << valences[valences.size() - 1];
+      ss << "Atom " << i << " with atomic number " << atom->getAtomicNum()
+         << " has no valences defined.";
       throw ValueErrorException(ss.str());
     }
+    curPossible[i] = valences;
   }
 
-  return LazyCartesianProduct<unsigned int>(possible);
+  while (true) {
+    for (size_t i = 0; i < numAtoms; i++) {
+      if (curPossible[i].size() == 1) {
+        newPossible[i] = curPossible[i];
+        continue;
+      }
+
+      auto atom = mol.getAtomWithIdx(i);
+
+      int availBonds = 0;
+      for (auto bond : mol.atomBonds(atom)) {
+        auto *neighbor = bond->getOtherAtom(atom);
+        auto neighIdx = neighbor->getIdx();
+        auto neighDegree = neighbor->getDegree();
+        auto maxPos = *std::max_element(curPossible[neighIdx].begin(),
+                                        curPossible[neighIdx].end());
+        availBonds += maxPos - neighDegree;
+      }
+
+      auto numBonds = atom->getDegree();
+      for (auto valence : curPossible[i]) {
+        if (numBonds <= valence && valence <= numBonds + availBonds) {
+          newPossible[i].push_back(valence);
+        }
+      }
+
+      if (newPossible[i].empty()) {
+        std::stringstream ss;
+        ss << "Unable to determine valence of atom " << i
+           << " with atomic number " << atom->getAtomicNum() << " and "
+           << atom->getDegree() << " bonds. Check the input molecules bonding.";
+        throw ValueErrorException(ss.str());
+      }
+    }
+
+    if (newPossible == curPossible) {
+      break;
+    } else {
+      curPossible = newPossible;
+      std::for_each(newPossible.begin(), newPossible.end(),
+                    [](auto &x) { x.clear(); });
+    }
+
+    if (--iterations == 0) {
+      break;
+    }
+  }
+  return LazyCartesianProduct<unsigned int>(curPossible);
 }
 
 }  // namespace
@@ -179,20 +222,22 @@ void determineConnectivity(RWMol &mol, bool useHueckel, int charge,
         "The RDKit was not compiled with YAeHMOP support");
   }
 #endif
-  auto numAtoms = mol.getNumAtoms();
-  for (unsigned int i = 0; i < numAtoms; i++) {
-    for (unsigned int j = i + 1; j < numAtoms; j++) {
-      mol.removeBond(i, j);
-      mol.getAtomWithIdx(i)->setNoImplicit(true);
-      mol.getAtomWithIdx(j)->setNoImplicit(true);
-    }
+  // remove all bonds
+  mol.beginBatchEdit();
+  for (auto bond : mol.bonds()) {
+    mol.removeBond(bond->getBeginAtomIdx(), bond->getEndAtomIdx());
+  }
+  mol.commitBatchEdit();
+  // set all atoms to noImplicit
+  for (auto atom : mol.atoms()) {
+    atom->setNoImplicit(true);
   }
   if (useHueckel) {
     connectivityHueckel(mol, charge);
   } else if (useVdw) {
     connectivityVdW(mol, covFactor);
   } else {
-    ConnectTheDots(&mol, ctdIGNORE_H_H_CONTACTS);
+    ConnectTheDots(&mol, ctdQUICKREMOVE_H_H_CONTACTS);
   }
 }  // determineConnectivity()
 
@@ -299,9 +344,12 @@ void setAtomicRadicals(RWMol &mol, const std::vector<unsigned int> &valency,
 
 bool checkSaturation(const std::vector<unsigned int> &order,
                      const std::vector<unsigned int> &valency) {
-  std::vector<unsigned int> unsat;
-  getUnsaturated(order, valency, unsat);
-  return unsat.empty();
+  for (unsigned int i = 0; i < order.size(); i++) {
+    if (order[i] > valency[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void setAtomMap(RWMol &mol) {
@@ -364,20 +412,29 @@ void addBondOrdering(RWMol &mol,
 }
 
 void determineBondOrders(RWMol &mol, int charge, bool allowChargedFragments,
-                         bool embedChiral, bool useAtomMap) {
+                         bool embedChiral, bool useAtomMap, size_t iterations) {
+  if (iterations == 0) {
+    // LazyCartesianProduct allows up to uint1024_t::max iterations,
+    // but it's unlikely we'll even get to size_t::max
+    iterations = std::numeric_limits<size_t>::max();
+  }
+
   auto numAtoms = mol.getNumAtoms();
 
   std::vector<std::vector<unsigned int>> conMat(
       numAtoms, std::vector<unsigned int>(numAtoms, 0));
   std::vector<unsigned int> origValency(numAtoms, 0);
-  for (unsigned int i = 0; i < numAtoms; i++) {
-    for (unsigned int j = i + 1; j < numAtoms; j++) {
-      if (mol.getBondBetweenAtoms(i, j)) {
-        conMat[i][j]++;
-        origValency[i]++;
-        origValency[j]++;
-      }
+
+  for (const auto bond : mol.bonds()) {
+    auto i = bond->getBeginAtomIdx();
+    auto j = bond->getEndAtomIdx();
+    // conMat is symmetric
+    if (i > j) {
+      std::swap(i, j);
     }
+    conMat[i][j]++;
+    origValency[i]++;
+    origValency[j]++;
   }
 
   std::vector<std::vector<unsigned int>> best(conMat);
@@ -389,9 +446,20 @@ void determineBondOrders(RWMol &mol, int charge, bool allowChargedFragments,
   bool valencyValid = false;
   bool chargeValid = false;
   bool saturationValid = false;
+  ControlCHandler hdlr;
 
   while (!valenceCombos.atEnd()) {
+    if (--iterations == 0) {
+      throw MaxFindBondOrdersItersExceeded();
+    }
+    if (ControlCHandler::getGotSignal()) {
+      BOOST_LOG(rdWarningLog)
+          << "Interrupted, cancelling determine Bond Orders" << std::endl;
+      return;
+    }
+
     auto order = valenceCombos.next();
+
     std::vector<unsigned int> unsat;
     getUnsaturated(order, origValency, unsat);
     // checks whether the atomic connectivity is valid for the current set of
@@ -438,7 +506,7 @@ void determineBondOrders(RWMol &mol, int charge, bool allowChargedFragments,
         }
       }
 
-    } while (newBonds == true);
+    } while (newBonds);
 
     valencyValid = checkValency(order, valency);
     chargeValid = checkCharge(mol, valency, charge);
@@ -451,7 +519,6 @@ void determineBondOrders(RWMol &mol, int charge, bool allowChargedFragments,
         return;
       } else {
         int sum = std::accumulate(valency.begin(), valency.end(), 0);
-        ;
         if (sum > bestSum) {
           best = ordMat;
           bestSum = sum;
@@ -468,13 +535,13 @@ void determineBondOrders(RWMol &mol, int charge, bool allowChargedFragments,
 
 void determineBonds(RWMol &mol, bool useHueckel, int charge, double covFactor,
                     bool allowChargedFragments, bool embedChiral,
-                    bool useAtomMap, bool useVdw) {
+                    bool useAtomMap, bool useVdw, size_t maxIterations) {
   if (mol.getNumAtoms() <= 1) {
     return;
   }
   determineConnectivity(mol, useHueckel, charge, covFactor, useVdw);
   determineBondOrders(mol, charge, allowChargedFragments, embedChiral,
-                      useAtomMap);
+                      useAtomMap, maxIterations);
 }  // determineBonds()
 
 }  // namespace RDKit

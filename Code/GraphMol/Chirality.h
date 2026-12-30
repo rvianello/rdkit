@@ -17,6 +17,7 @@
 #include <GraphMol/Atom.h> /* for Atom:ChiralType enum */
 #include <GraphMol/Bond.h> /* for Bond::BondDir enum */
 #include <boost/dynamic_bitset.hpp>
+#include <functional>
 #include <limits>
 
 namespace RDKit {
@@ -27,7 +28,9 @@ class Conformer;
 
 namespace Chirality {
 
-//! double bond stereo will be ignored/removed for rings smaller than this:
+//! double bond stereo will be ignored/removed for rings smaller than this,
+//! and also atropisomer stereo will be removed for rings smaller than this,
+//! the general logic is that these rings become large enough to contain stereo info
 constexpr unsigned int minRingSizeForDoubleBondStereo = 8;
 
 constexpr auto nonTetrahedralStereoEnvVar = "RDK_ENABLE_NONTETRAHEDRAL_STEREO";
@@ -87,6 +90,27 @@ RDKIT_GRAPHMOL_EXPORT Bond::BondStereo translateEZLabelToCisTrans(
     Bond::BondStereo label);
 /// @endcond
 
+//! Restores tetrahedral parity after an atom's bonds were rebuilt
+/*!
+  Use this after copying \c srcAtom into another molecule as \c newAtom when
+  its bonds were added in a different order (for example, because a neighbor
+  was replaced by a different atom). \c newAtom's chiral tag is inverted if
+  needed so that it describes the same configuration as \c srcAtom's.
+
+  \param srcAtom the original atom; must have an owning molecule
+  \param newAtom the copy, with \c srcAtom's chiral tag; must have an owning
+                 molecule
+  \param mapIdx  maps the index of each of \c srcAtom's neighbors to the index
+                 of the corresponding neighbor of \c newAtom
+
+  Atoms without tetrahedral (CW/CCW) chirality are left unchanged.
+  \throws ValueErrorException if the mapped neighbors are not exactly
+          \c newAtom's neighbors
+*/
+RDKIT_GRAPHMOL_EXPORT void restoreTetrahedralParity(
+    const Atom &srcAtom, Atom &newAtom,
+    const std::function<unsigned int(unsigned int)> &mapIdx);
+
 enum class StereoType {
   Unspecified,
   Atom_Tetrahedral,
@@ -116,15 +140,10 @@ enum class StereoSpecified {
 
 struct RDKIT_GRAPHMOL_EXPORT StereoInfo {
   // REVIEW: absolute stereo data member?
-#ifdef _MSC_VER
-  static const unsigned NOATOM =
-      std::numeric_limits<unsigned>::max();  // used to mark missing atoms
-#else
-  static const unsigned NOATOM;  // used to mark missing atoms
-#endif
+
   StereoType type = StereoType::Unspecified;
   StereoSpecified specified = StereoSpecified::Unspecified;
-  unsigned centeredOn = NOATOM;
+  unsigned centeredOn = Atom::NOATOM;
   StereoDescriptor descriptor = StereoDescriptor::None;
   unsigned permutation = 0;  // for the non-tetrahedral stereo cases
   std::vector<unsigned> controllingAtoms;  // all atoms around the atom or bond.
@@ -165,6 +184,8 @@ namespace detail {
 RDKIT_GRAPHMOL_EXPORT bool isAtomPotentialNontetrahedralCenter(
     const Atom *atom);
 RDKIT_GRAPHMOL_EXPORT bool isAtomPotentialTetrahedralCenter(const Atom *atom);
+RDKIT_GRAPHMOL_EXPORT bool isAtomPotentialTetrahedralChalcogenCenter(
+    const Atom *atom);
 RDKIT_GRAPHMOL_EXPORT bool isAtomPotentialStereoAtom(const Atom *atom);
 RDKIT_GRAPHMOL_EXPORT bool isBondPotentialStereoBond(const Bond *bond);
 RDKIT_GRAPHMOL_EXPORT StereoInfo getStereoInfo(const Bond *bond);
@@ -175,6 +196,17 @@ RDKIT_GRAPHMOL_EXPORT unsigned int getAtomNonzeroDegree(const Atom *atom);
 
 RDKIT_GRAPHMOL_EXPORT bool has_protium_neighbor(const ROMol &mol,
                                                 const Atom *atom);
+
+//! \returns whether \c bond carries an explicit "stereochemistry is unknown"
+//! annotation. Both spellings are recognized: a direction of
+//! Bond::BondDir::UNKNOWN, and the _UnknownStereo property that
+//! clearSingleBondDirFlags() leaves behind in its place.
+RDKIT_GRAPHMOL_EXPORT bool hasUnknownStereoAnnotation(const Bond *bond);
+
+//! \returns whether \c bond is a wiggly bond marking the stereochemistry at
+//! \c atom as explicitly unknown, i.e. a single bond which begins at \c atom
+//! and which hasUnknownStereoAnnotation().
+RDKIT_GRAPHMOL_EXPORT bool isWigglyBond(const Bond *bond, const Atom *atom);
 
 }  // namespace detail
 /// @endcond
@@ -240,12 +272,13 @@ struct RDKIT_GRAPHMOL_EXPORT BondWedgingParameters {
 enum class WedgeInfoType {
   WedgeInfoTypeChiral,
   WedgeInfoTypeAtropisomer,
+  WedgeInfoTypeWiggly,
 };
 
 class WedgeInfoBase {
  public:
-  WedgeInfoBase(int idxInit) : idx(idxInit) {};
-  virtual ~WedgeInfoBase() {};
+  WedgeInfoBase(int idxInit) : idx(idxInit){};
+  virtual ~WedgeInfoBase(){};
 
   virtual WedgeInfoType getType() const = 0;
   virtual Bond::BondDir getDir() const = 0;
@@ -258,8 +291,8 @@ class WedgeInfoBase {
 
 class WedgeInfoChiral : public WedgeInfoBase {
  public:
-  WedgeInfoChiral(int atomId) : WedgeInfoBase(atomId) {};
-  ~WedgeInfoChiral() {};
+  WedgeInfoChiral(int atomId) : WedgeInfoBase(atomId){};
+  ~WedgeInfoChiral() override {}
 
   WedgeInfoType getType() const override {
     return Chirality::WedgeInfoType::WedgeInfoTypeChiral;
@@ -276,7 +309,7 @@ class WedgeInfoAtropisomer : public WedgeInfoBase {
       : WedgeInfoBase(bondId) {
     dir = dirInit;
   };
-  ~WedgeInfoAtropisomer() {};
+  ~WedgeInfoAtropisomer() override {}
 
   RDKit::Bond::BondDir dir = RDKit::Bond::BondDir::NONE;
 
@@ -285,6 +318,19 @@ class WedgeInfoAtropisomer : public WedgeInfoBase {
   }
 
   Bond::BondDir getDir() const override { return dir; }
+};
+
+//! a wiggly (squiggle) bond marking the stereochemistry at idx as explicitly
+//! unknown
+class WedgeInfoWiggly : public WedgeInfoBase {
+ public:
+  WedgeInfoWiggly(int atomId) : WedgeInfoBase(atomId){};
+  ~WedgeInfoWiggly() override {}
+
+  WedgeInfoType getType() const override {
+    return Chirality::WedgeInfoType::WedgeInfoTypeWiggly;
+  }
+  Bond::BondDir getDir() const override { return Bond::BondDir::UNKNOWN; }
 };
 
 namespace detail {
@@ -303,16 +349,22 @@ RDKIT_GRAPHMOL_EXPORT int pickBondToWedge(
     const std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
         &resSoFar,
     int noNbrs);
+
+//! If useCXSmilesOrdering is true, the stereo will be assigned relative to the
+/// lowest-numbered neighbor of each double bond atom.
+/// Otherwise it uses the lowest-numbered neighbor on the lower-numbered atom of
+/// the double bond and the highest-numbered neighbor on the higher-numbered
+/// atom
 RDKIT_GRAPHMOL_EXPORT void setStereoForBond(ROMol &mol, Bond *bond,
-                                            Bond::BondStereo stereo);
+                                            Bond::BondStereo stereo,
+                                            bool useCXSmilesOrdering = false);
 }  // namespace detail
 
 //! picks the bonds which should be wedged
 /// returns a map from bond idx -> controlling atom idx
 RDKIT_GRAPHMOL_EXPORT
 std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
-  const ROMol &mol, const BondWedgingParameters *params = nullptr);
-
+    const ROMol &mol, const BondWedgingParameters *params = nullptr);
 
 RDKIT_GRAPHMOL_EXPORT
 std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
@@ -334,9 +386,14 @@ RDKIT_GRAPHMOL_EXPORT bool shouldBeACrossedBond(const Bond *bond);
  \param mol: molecule to have its wedges altered
  \param allBondTypes: reapply the wedging also on bonds other than single and
  aromatic ones
+ \param verify: if true, the function will check that the wedges are only
+ applied in sensible places (i.e. single bonds connected to chiral centers or
+ atropisomeric bonds)
  */
 RDKIT_GRAPHMOL_EXPORT void reapplyMolBlockWedging(ROMol &mol,
-                                                  bool allBondTypes = true);
+                                                  bool allBondTypes = true,
+                                                  bool verify = false);
+
 //! Remove MolBlock bond wedging information from molecule.
 /*!
  \param mol: molecule to modify

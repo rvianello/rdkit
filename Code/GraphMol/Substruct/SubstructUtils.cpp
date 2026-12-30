@@ -1,6 +1,5 @@
 //
-//  Copyright (C) 2003-2021 Greg Landrum and Rational Discovery LLC
-//
+//  Copyright (C) 2003-2025 Greg Landrum and other RDKit contributors
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
 //  The contents are covered by the terms of the BSD license
@@ -12,7 +11,6 @@
 #include <RDGeneral/utils.h>
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/RDKitQueries.h>
-#include <GraphMol/Substruct/SubstructUtils.h>
 
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/dynamic_bitset.hpp>
@@ -42,8 +40,8 @@ class ScoreMatchesByDegreeOfCoreSubstitution {
         d_minIdx(-1),
         d_isSorted(false) {
     PRECONDITION(!matches.empty(), "matches must not be empty");
-    auto na = d_mol.getNumAtoms();
-    d_sumIndices = static_cast<double>(na * (na + 1) / 2);
+    auto dbl_na = static_cast<double>(d_mol.getNumAtoms());
+    d_sumIndices = std::max(1.0, dbl_na * (dbl_na + 1) / 2.0);
     unsigned int i = 0;
     d_matchIdxVsScore.reserve(d_matches.size());
     for (const auto &match : d_matches) {
@@ -131,6 +129,10 @@ bool atomCompat(const Atom *a1, const Atom *a2,
   PRECONDITION(a2, "bad atom");
   // std::cerr << "\t\tatomCompat: "<< a1 << " " << a1->getIdx() << "-" << a2 <<
   // " " << a2->getIdx() << std::endl;
+
+  if (ps.extraAtomCheckOverridesDefaultCheck && ps.extraAtomCheck) {
+    return ps.extraAtomCheck(*a1, *a2);
+  }
   bool res;
   if (ps.useQueryQueryMatches && a1->hasQuery() && a2->hasQuery()) {
     res = static_cast<const QueryAtom *>(a1)->QueryMatch(
@@ -138,14 +140,23 @@ bool atomCompat(const Atom *a1, const Atom *a2,
   } else {
     res = a1->Match(a2);
   }
-  if (res && !ps.atomProperties.empty()) {
-    res = propertyCompat(a1, a2, ps.atomProperties);
+  if (!res) {
+    return false;
+  }
+  if (!ps.atomProperties.empty()) {
+    if (!propertyCompat(a1, a2, ps.atomProperties)) {
+      return false;
+    }
+  }
+  if (ps.extraAtomCheck && !ps.extraAtomCheck(*a1, *a2)) {
+    return false;
   }
 
   return res;
 }
 
 bool chiralAtomCompat(const Atom *&a1, const Atom *&a2) {
+  /// DEPRECATED
   PRECONDITION(a1, "bad atom");
   PRECONDITION(a2, "bad atom");
   bool res = a1->Match(a2);
@@ -167,11 +178,20 @@ bool bondCompat(const Bond *b1, const Bond *b2,
                 const SubstructMatchParameters &ps) {
   PRECONDITION(b1, "bad bond");
   PRECONDITION(b2, "bad bond");
+
+  if (ps.extraBondCheckOverridesDefaultCheck && ps.extraBondCheck) {
+    return ps.extraBondCheck(*b1, *b2);
+  }
+
   bool res;
 
   auto isConjugatedSingleOrDoubleBond([](const Bond *bond) {
     return bond->getIsConjugated() && (bond->getBondType() == Bond::SINGLE ||
                                        bond->getBondType() == Bond::DOUBLE);
+  });
+  auto isSingleOrDoubleBond([](const Bond *bond) {
+    return (bond->getBondType() == Bond::SINGLE ||
+            bond->getBondType() == Bond::DOUBLE);
   });
 
   if (ps.useQueryQueryMatches && b1->hasQuery() && b2->hasQuery()) {
@@ -186,23 +206,37 @@ bool bondCompat(const Bond *b1, const Bond *b2,
               (b2->getBondType() == Bond::AROMATIC &&
                isConjugatedSingleOrDoubleBond(b1)))) {
     res = true;
+  } else if (ps.aromaticMatchesSingleOrDouble && !b1->hasQuery() &&
+             !b2->hasQuery() &&
+             ((b1->getBondType() == Bond::AROMATIC &&
+               b2->getBondType() == Bond::AROMATIC) ||
+              (b1->getBondType() == Bond::AROMATIC &&
+               isSingleOrDoubleBond(b2)) ||
+              (b2->getBondType() == Bond::AROMATIC &&
+               isSingleOrDoubleBond(b1)))) {
+    res = true;
   } else {
     res = b1->Match(b2);
   }
-  if (res && b1->getBondType() == Bond::DATIVE &&
-      b2->getBondType() == Bond::DATIVE) {
+  if (!res) {
+    return false;
+  }
+  if (b1->getBondType() == Bond::DATIVE && b2->getBondType() == Bond::DATIVE) {
     // for dative bonds we need to make sure that the direction also matches:
     if (!b1->getBeginAtom()->Match(b2->getBeginAtom()) ||
         !b1->getEndAtom()->Match(b2->getEndAtom())) {
-      res = false;
+      return false;
     }
   }
-  if (res && !ps.bondProperties.empty()) {
-    res = propertyCompat(b1, b2, ps.bondProperties);
+  if (!ps.bondProperties.empty()) {
+    if (!propertyCompat(b1, b2, ps.bondProperties)) {
+      return false;
+    }
   }
-  // std::cerr << "\t\tbondCompat: " << b1->getIdx() << "-" << b2->getIdx() <<
-  // ":"
-  //           << res << std::endl;
+  if (ps.extraBondCheck && !ps.extraBondCheck(*b1, *b2)) {
+    return false;
+  }
+
   return res;
 }
 
@@ -219,18 +253,18 @@ void removeDuplicates(std::vector<MatchVectType> &matches,
   //  that the 4 paths are equivalent in the semantics of the query.
   //  Also, OELib returns the same results
   //
-  std::set<boost::dynamic_bitset<>> seen;
+  std::unordered_set<std::string> seen;
   std::vector<MatchVectType> res;
   res.reserve(matches.size());
-  for (auto &&match : matches) {
-    boost::dynamic_bitset<> val(nAtoms);
+  seen.reserve(matches.size());
+  for (const auto &match : matches) {
+    std::string val(nAtoms, '0');
     for (const auto &ci : match) {
-      val.set(ci.second);
+      val[ci.second] = '1';
     }
-    auto pos = seen.lower_bound(val);
-    if (pos == seen.end() || *pos != val) {
-      res.push_back(std::move(match));
-      seen.insert(pos, std::move(val));
+    const bool inserted = seen.insert(std::move(val)).second;
+    if (inserted) {
+      res.push_back(match);
     }
   }
   res.shrink_to_fit();
@@ -282,6 +316,7 @@ void updateSubstructMatchParamsFromJSON(SubstructMatchParameters &params,
   PT_OPT_GET(maxRecursiveMatches);
   PT_OPT_GET(numThreads);
   PT_OPT_GET(specifiedStereoQueryMatchesUnspecified);
+  PT_OPT_GET(aromaticMatchesSingleOrDouble);
 }
 
 std::string substructMatchParamsToJSON(const SubstructMatchParameters &params) {
@@ -297,6 +332,7 @@ std::string substructMatchParamsToJSON(const SubstructMatchParameters &params) {
   PT_OPT_PUT(maxRecursiveMatches);
   PT_OPT_PUT(numThreads);
   PT_OPT_PUT(specifiedStereoQueryMatchesUnspecified);
+  PT_OPT_PUT(aromaticMatchesSingleOrDouble);
 
   std::stringstream ss;
   boost::property_tree::json_parser::write_json(ss, pt);

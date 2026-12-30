@@ -11,10 +11,12 @@
 #include <GraphMol/RDKitQueries.h>
 #include <GraphMol/Canon.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/MolOps.h>
 #include "SmilesParse.h"
 #include "SmilesParseOps.h"
 #include <list>
 #include <algorithm>
+#include <boost/container/small_vector.hpp>
 #include <boost/dynamic_bitset.hpp>
 #include <boost/format.hpp>
 #include <RDGeneral/RDLog.h>
@@ -232,7 +234,7 @@ unsigned int GetBondOrdering(INT_LIST &bondOrdering, const RDKit::RWMol *mol,
             std::ostream_iterator<int>(std::cerr, " "));
   std::cerr << std::endl;
 #endif
-  std::list<SIZET_PAIR> neighbors;
+  boost::container::small_vector<SIZET_PAIR, 6> neighbors;
   // push this atom onto the list of neighbors (we'll use this
   // to find our place later):
   neighbors.emplace_back(atom->getIdx(), -1);
@@ -245,7 +247,7 @@ unsigned int GetBondOrdering(INT_LIST &bondOrdering, const RDKit::RWMol *mol,
     }
   }
   // sort the list of non-ring-closure bonds:
-  neighbors.sort();
+  std::sort(neighbors.begin(), neighbors.end());
 
   // find the location of this atom.  it pretty much has to be
   // first in the list, e.g for smiles like [C@](F)(Cl)(Br)I, or
@@ -632,6 +634,18 @@ void CloseMolRings(RWMol *mol, bool toleratePartials) {
   }
 };
 
+void FinishMol(RWMol *mol) {
+  PRECONDITION(mol, "no molecule");
+  CloseMolRings(mol, false);
+  CheckChiralitySpecifications(mol, true);
+  SetUnspecifiedBondTypes(mol);
+  AdjustAtomChiralityFlags(mol);
+  // No sense leaving this bookmark intact:
+  if (mol->hasAtomBookmark(ci_RIGHTMOST_ATOM)) {
+    mol->clearAtomBookmark(ci_RIGHTMOST_ATOM);
+  }
+}
+
 void CleanupAfterParsing(RWMol *mol) {
   PRECONDITION(mol, "no molecule");
   for (auto atom : mol->atoms()) {
@@ -640,13 +654,14 @@ void CleanupAfterParsing(RWMol *mol) {
     std::string label;
     if (atom->getAtomicNum() == 0 &&
         atom->getPropIfPresent(common_properties::atomLabel, label)) {
-      // marvinsketch can output higher labels than _AP1 and _AP2, but they
-      // aren't part of the MOL file spec so we don't treat them as attachment
-      // points
-      if (label == "_AP1") {
-        atom->setProp(common_properties::_fromAttachPoint, 1);
-      } else if (label == "_AP2") {
-        atom->setProp(common_properties::_fromAttachPoint, 2);
+      // marvinsketch can output higher labels than _AP1 and _AP2, but those
+      // labels aren't MOL-file ATTCHPT positions, so don't copy their numbers
+      // to _fromAttachPoint
+      const auto attachmentPointNumber =
+          MolOps::getAttachmentPointLabelNumber(atom);
+      if (attachmentPointNumber == 1 || attachmentPointNumber == 2) {
+        atom->setProp(common_properties::_fromAttachPoint,
+                      attachmentPointNumber);
       }
     }
   }
@@ -696,7 +711,8 @@ namespace detail {
 
 void printSyntaxErrorMessage(std::string_view input,
                              std::string_view err_message,
-                             unsigned int bad_token_position) {
+                             unsigned int bad_token_position,
+                             std::string_view input_type) {
   // NOTE: If the input is very long, the pointer to the failed location
   // becomes less useful. We should truncate the length of the error message
   // to 41 chars.
@@ -717,10 +733,10 @@ void printSyntaxErrorMessage(std::string_view input,
       (bad_token_position >= prefix_size ? prefix_size
                                          : bad_token_position - 1);
 
-  BOOST_LOG(rdErrorLog) << "SMILES Parse Error: " << err_message
+  BOOST_LOG(rdErrorLog) << input_type << " Parse Error: " << err_message
                         << " while parsing: " << input << std::endl;
   BOOST_LOG(rdErrorLog)
-      << "SMILES Parse Error: check for mistakes around position "
+      << input_type << " Parse Error: check for mistakes around position "
       << bad_token_position << ":" << std::endl;
   BOOST_LOG(rdErrorLog) << truncate_input(input, bad_token_position - 1)
                         << std::endl;

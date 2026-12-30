@@ -106,8 +106,7 @@ PyObject *RunReactants(ChemicalReaction *self, T reactants,
     self->initReactantMatchers();
   }
   MOL_SPTR_VECT reacts;
-  unsigned int len1 =
-      python::extract<unsigned int>(reactants.attr("__len__")());
+  unsigned int len1 = python::len(reactants);
   reacts.resize(len1);
   for (unsigned int i = 0; i < len1; ++i) {
     reacts[i] = python::extract<ROMOL_SPTR>(reactants[i]);
@@ -212,7 +211,7 @@ void RemoveUnmappedReactantTemplates(ChemicalReaction *self,
                                      double thresholdUnmappedAtoms,
                                      bool moveToAgentTemplates,
                                      python::object targetList) {
-  if (targetList == python::object()) {
+  if (targetList.is_none()) {
     self->removeUnmappedReactantTemplates(thresholdUnmappedAtoms,
                                           moveToAgentTemplates);
   } else {
@@ -232,7 +231,7 @@ void RemoveUnmappedProductTemplates(ChemicalReaction *self,
                                     double thresholdUnmappedAtoms,
                                     bool moveToAgentTemplates,
                                     python::object targetList) {
-  if (targetList == python::object()) {
+  if (targetList.is_none()) {
     self->removeUnmappedProductTemplates(thresholdUnmappedAtoms,
                                          moveToAgentTemplates);
   } else {
@@ -249,7 +248,7 @@ void RemoveUnmappedProductTemplates(ChemicalReaction *self,
 }
 
 void RemoveAgentTemplates(ChemicalReaction &self, python::object targetList) {
-  if (targetList == python::object()) {
+  if (targetList.is_none()) {
     self.removeAgentTemplates();
   } else {
     MOL_SPTR_VECT tmp;
@@ -301,15 +300,20 @@ ChemicalReaction *ReactionFromSmarts(const char *smarts, python::dict replDict,
                                      bool useSmiles) {
   PRECONDITION(smarts, "null SMARTS string");
   std::map<std::string, std::string> replacements;
-  for (unsigned int i = 0;
-       i < python::extract<unsigned int>(replDict.keys().attr("__len__")());
-       ++i) {
-    replacements[python::extract<std::string>(replDict.keys()[i])] =
-        python::extract<std::string>(replDict.values()[i]);
+  const auto items = replDict.items();
+  for (unsigned int i = 0; i < python::len(items); ++i) {
+    const auto item = items[i];
+    replacements[python::extract<std::string>(item[0])] =
+        python::extract<std::string>(item[1]);
   }
   ChemicalReaction *res;
   res = RxnSmartsToChemicalReaction(smarts, &replacements, useSmiles);
   return res;
+}
+
+ChemicalReaction *ReactionFromSmiles(const char *smiles,
+                                     python::dict replDict) {
+  return ReactionFromSmarts(smiles, replDict, true);
 }
 
 ChemicalReaction *ReactionFromMrvFile(const char *rxnFilename, bool sanitize,
@@ -394,12 +398,12 @@ python::object AddRecursiveQueriesToReaction(ChemicalReaction &self,
                                              bool getLabels = false) {
   // transform dictionary into map
   std::map<std::string, ROMOL_SPTR> queries;
-  for (unsigned int i = 0;
-       i < python::extract<unsigned int>(queryDict.keys().attr("__len__")());
-       ++i) {
-    ROMol *m = python::extract<ROMol *>(queryDict.values()[i]);
+  const auto items = queryDict.items();
+  for (unsigned int i = 0; i < python::len(items); ++i) {
+    const auto item = items[i];
+    ROMol *m = python::extract<ROMol *>(item[1]);
     ROMOL_SPTR nm(new ROMol(*m));
-    std::string k = python::extract<std::string>(queryDict.keys()[i]);
+    std::string k = python::extract<std::string>(item[0]);
     queries[k] = nm;
   }
 
@@ -431,16 +435,17 @@ python::object PreprocessReaction(ChemicalReaction &reaction,
                                   std::string propName) {
   // transform dictionary into map
   std::map<std::string, ROMOL_SPTR> queries;
-  unsigned int size =
-      python::extract<unsigned int>(queryDict.keys().attr("__len__")());
+  const auto items = queryDict.items();
+  unsigned int size = python::len(items);
   if (!size) {
     const bool normalized = true;
     queries = GetFlattenedFunctionalGroupHierarchy(normalized);
   } else {
     for (unsigned int i = 0; i < size; ++i) {
-      ROMol *m = python::extract<ROMol *>(queryDict.values()[i]);
+      const auto item = items[i];
+      ROMol *m = python::extract<ROMol *>(item[1]);
       ROMOL_SPTR nm(new ROMol(*m));
-      std::string k = python::extract<std::string>(queryDict.keys()[i]);
+      std::string k = python::extract<std::string>(item[0]);
       queries[k] = nm;
     }
   }
@@ -559,7 +564,8 @@ BOOST_PYTHON_MODULE(rdChemReactions) {
       .def_readwrite("agentWeight",
                      &RDKit::ReactionFingerprintParams::agentWeight)
       .def_readwrite("includeAgents",
-                     &RDKit::ReactionFingerprintParams::includeAgents);
+                     &RDKit::ReactionFingerprintParams::includeAgents)
+      .def("__setattr__", &safeSetattr);
 
   std::string docString =
       R"DOC(A class for storing and applying chemical reactions.
@@ -664,15 +670,15 @@ Sample Usage:
            "(numWarnings,numErrors)")
       .def("GetProductTemplate", &RDKit::GetProductTemplate,
            (python::arg("self"), python::arg("which")),
-           python::return_value_policy<python::reference_existing_object>(),
+           python::return_internal_reference<1>(),
            "returns one of our product templates")
       .def("GetReactantTemplate", &RDKit::GetReactantTemplate,
            (python::arg("self"), python::arg("which")),
-           python::return_value_policy<python::reference_existing_object>(),
+           python::return_internal_reference<1>(),
            "returns one of our reactant templates")
       .def("GetAgentTemplate", &RDKit::GetAgentTemplate,
            (python::arg("self"), python::arg("which")),
-           python::return_value_policy<python::reference_existing_object>(),
+           python::return_internal_reference<1>(),
            "returns one of our agent templates")
       .def("_setImplicitPropertiesFlag",
            &RDKit::ChemicalReaction::setImplicitPropertiesFlag,
@@ -713,14 +719,14 @@ Sample Usage:
            "adds recursive queries and returns reactant labels")
 
       .def("GetReactants", &RDKit::ChemicalReaction::getReactants,
-           python::return_value_policy<python::reference_existing_object>(),
-           python::args("self"), "get the reactant templates")
+           python::return_internal_reference<1>(), python::args("self"),
+           "get the reactant templates")
       .def("GetProducts", &RDKit::ChemicalReaction::getProducts,
-           python::return_value_policy<python::reference_existing_object>(),
-           python::args("self"), "get the product templates")
+           python::return_internal_reference<1>(), python::args("self"),
+           "get the product templates")
       .def("GetAgents", &RDKit::ChemicalReaction::getAgents,
-           python::return_value_policy<python::reference_existing_object>(),
-           python::args("self"), "get the agent templates")
+           python::return_internal_reference<1>(), python::args("self"),
+           "get the agent templates")
       .def("GetSubstructParams", RDKit::getParamsHelper,
            python::return_value_policy<
                python::reference_existing_object,
@@ -885,52 +891,61 @@ see the documentation for rdkit.Chem.MolFromSmiles for an explanation\n\
 of the replacements argument.",
       python::return_value_policy<python::manage_new_object>());
   python::def("ReactionToSmarts",
-              (std::string(*)(const RDKit::ChemicalReaction &))
+              (std::string (*)(const RDKit::ChemicalReaction &))
                   RDKit::ChemicalReactionToRxnSmarts,
               (python::arg("reaction")),
               "construct a reaction SMARTS string for a ChemicalReaction");
+  python::def(
+      "ReactionFromSmiles", RDKit::ReactionFromSmiles,
+      (python::arg("SMILES"), python::arg("replacements") = python::dict()),
+      "construct a ChemicalReaction from a reaction SMILES string. \n\
+see the documentation for rdkit.Chem.MolFromSmiles for an explanation\n\
+of the replacements argument.",
+      python::return_value_policy<python::manage_new_object>());
   python::def("ReactionToSmiles",
-              (std::string(*)(const RDKit::ChemicalReaction &,
-                              bool))RDKit::ChemicalReactionToRxnSmiles,
+              (std::string (*)(const RDKit::ChemicalReaction &,
+                               bool))RDKit::ChemicalReactionToRxnSmiles,
               (python::arg("reaction"), python::arg("canonical") = true),
               "construct a reaction SMILES string for a ChemicalReaction");
   python::def("ReactionToSmarts",
-              (std::string(*)(const RDKit::ChemicalReaction &,
-                              const RDKit::SmilesWriteParams &))
+              (std::string (*)(const RDKit::ChemicalReaction &,
+                               const RDKit::SmilesWriteParams &))
                   RDKit::ChemicalReactionToRxnSmarts,
               (python::arg("reaction"), python::arg("params")),
               "construct a reaction SMARTS string for a ChemicalReaction");
   python::def("ReactionToSmiles",
-              (std::string(*)(const RDKit::ChemicalReaction &,
-                              const RDKit::SmilesWriteParams &))
+              (std::string (*)(const RDKit::ChemicalReaction &,
+                               const RDKit::SmilesWriteParams &))
                   RDKit::ChemicalReactionToRxnSmiles,
               (python::arg("reaction"), python::arg("params")),
               "construct a reaction SMILES string for a ChemicalReaction");
 
   python::def("ReactionToCXSmarts",
-              (std::string(*)(const RDKit::ChemicalReaction &))
+              (std::string (*)(const RDKit::ChemicalReaction &))
                   RDKit::ChemicalReactionToCXRxnSmarts,
               (python::arg("reaction")),
               "construct a reaction SMARTS string for a ChemicalReaction");
   python::def("ReactionToCXSmiles",
-              (std::string(*)(const RDKit::ChemicalReaction &,
-                              bool))RDKit::ChemicalReactionToCXRxnSmiles,
+              (std::string (*)(const RDKit::ChemicalReaction &,
+                               bool))RDKit::ChemicalReactionToCXRxnSmiles,
               (python::arg("reaction"), python::arg("canonical") = true),
               "construct a reaction SMILES string for a ChemicalReaction");
-  python::def("ReactionToCXSmarts",
-              (std::string(*)(const RDKit::ChemicalReaction &,
-                              const RDKit::SmilesWriteParams &,
-                              std::uint32_t))
-                  RDKit::ChemicalReactionToCXRxnSmarts,
-              (python::arg("reaction"), python::arg("params"), python::arg("flags") = RDKit::SmilesWrite::CXSmilesFields::CX_ALL),
-              "construct a reaction CXSMARTS string for a ChemicalReaction");
-  python::def("ReactionToCXSmiles",
-              (std::string(*)(const RDKit::ChemicalReaction &,
-                              const RDKit::SmilesWriteParams &,
-                              std::uint32_t))
-                  RDKit::ChemicalReactionToCXRxnSmiles,
-              (python::arg("reaction"), python::arg("params"), python::arg("flags") = RDKit::SmilesWrite::CXSmilesFields::CX_ALL),
-              "construct a reaction CXSMILES string for a ChemicalReaction");
+  python::def(
+      "ReactionToCXSmarts",
+      (std::string (*)(const RDKit::ChemicalReaction &,
+                       const RDKit::SmilesWriteParams &,
+                       std::uint32_t))RDKit::ChemicalReactionToCXRxnSmarts,
+      (python::arg("reaction"), python::arg("params"),
+       python::arg("flags") = RDKit::SmilesWrite::CXSmilesFields::CX_ALL),
+      "construct a reaction CXSMARTS string for a ChemicalReaction");
+  python::def(
+      "ReactionToCXSmiles",
+      (std::string (*)(const RDKit::ChemicalReaction &,
+                       const RDKit::SmilesWriteParams &,
+                       std::uint32_t))RDKit::ChemicalReactionToCXRxnSmiles,
+      (python::arg("reaction"), python::arg("params"),
+       python::arg("flags") = RDKit::SmilesWrite::CXSmilesFields::CX_ALL),
+      "construct a reaction CXSMILES string for a ChemicalReaction");
 
   python::def(
       "ReactionFromRxnFile", RDKit::RxnFileToChemicalReaction,

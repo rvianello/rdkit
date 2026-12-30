@@ -34,13 +34,11 @@
 
 #include <cassert>
 #include "Invariant.h"
-#include <iostream>
 #include <iomanip>
 #include <sstream>
 #include <vector>
 #include <cstdint>
 #include <RDGeneral/BoostStartInclude.h>
-#include <cstdint>
 #include <any>
 #include <boost/utility.hpp>
 #include <boost/lexical_cast.hpp>
@@ -263,6 +261,22 @@ struct RDValue {
   //  be wrapped in a container.
   // The idea is that POD types don't need to be destroyed
   //  and this allows the container optimization possibilities.
+  bool needsCleanup() const {
+    switch (type) {
+      case RDTypeTag::StringTag:
+      case RDTypeTag::AnyTag:
+      case RDTypeTag::VecDoubleTag:
+      case RDTypeTag::VecFloatTag:
+      case RDTypeTag::VecIntTag:
+      case RDTypeTag::VecUnsignedIntTag:
+      case RDTypeTag::VecStringTag:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  // Keep in sync with needsCleanup() above.
   void destroy() {
     switch (type) {
       case RDTypeTag::StringTag:
@@ -293,8 +307,7 @@ struct RDValue {
   }
 
   static  // Given a type and an RDAnyValue - delete the appropriate structure
-      inline void
-      cleanup_rdvalue(RDValue &rdvalue) {
+      inline void cleanup_rdvalue(RDValue &rdvalue) {
     rdvalue.destroy();
   }
 };
@@ -339,9 +352,9 @@ inline void copy_rdvalue(RDValue &dest, const RDValue &src) {
 
 #ifdef RDK_32BIT_BUILD
 // avoid register pressure and spilling on 32 bit systems
-typedef const RDValue &RDValue_cast_t;
+using RDValue_cast_t = const RDValue &;
 #else
-typedef RDValue RDValue_cast_t;
+using RDValue_cast_t = RDValue;
 #endif
 
 /////////////////////////////////////////////////////////////////////////////////////

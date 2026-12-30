@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2011-2013 Greg Landrum
+//  Copyright (C) 2011-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -10,6 +10,7 @@
 
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolPickler.h>
+#include <GraphMol/Bridgeheads.h>
 #include <GraphMol/Descriptors/MolDescriptors.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
@@ -76,9 +77,8 @@ namespace Descriptors {
 
 unsigned int calcLipinskiHBA(const ROMol &mol) {
   unsigned int res = 0;
-  for (ROMol::ConstAtomIterator iter = mol.beginAtoms(); iter != mol.endAtoms();
-       ++iter) {
-    if ((*iter)->getAtomicNum() == 7 || (*iter)->getAtomicNum() == 8) {
+  for (const auto atom : mol.atoms()) {
+    if (atom->getAtomicNum() == 7 || atom->getAtomicNum() == 8) {
       ++res;
     }
   }
@@ -87,10 +87,9 @@ unsigned int calcLipinskiHBA(const ROMol &mol) {
 
 unsigned int calcLipinskiHBD(const ROMol &mol) {
   unsigned int res = 0;
-  for (ROMol::ConstAtomIterator iter = mol.beginAtoms(); iter != mol.endAtoms();
-       ++iter) {
-    if (((*iter)->getAtomicNum() == 7 || (*iter)->getAtomicNum() == 8)) {
-      res += (*iter)->getTotalNumHs(true);
+  for (const auto atom : mol.atoms()) {
+    if (atom->getAtomicNum() == 7 || atom->getAtomicNum() == 8) {
+      res += atom->getTotalNumHs(true);
     }
   }
   return res;
@@ -104,7 +103,7 @@ const NumRotatableBondsOptions DefaultStrictDefinition = NonStrict;
 #endif
 }  // namespace
 
-const std::string NumRotatableBondsVersion = "3.1.0";
+const std::string NumRotatableBondsVersion = "3.2.0";
 unsigned int calcNumRotatableBonds(const ROMol &mol,
                                    NumRotatableBondsOptions strict) {
   if (strict == Default) {
@@ -118,10 +117,10 @@ unsigned int calcNumRotatableBonds(const ROMol &mol,
   } else if (strict == Strict) {
     std::string strict_pattern =
         "[!$(*#*)&!D1&!$(C(F)(F)F)&!$(C(Cl)(Cl)Cl)&!$(C(Br)(Br)Br)&!$(C([CH3])("
-        "[CH3])[CH3])&!$([CD3](=[N,O,S])-!@[#7,O,S!D1])&!$([#7,O,S!D1]-!@[CD3]="
+        "[CH3])[CH3])&!$([CH3])&!$([CD3](=[N,O,S])-!@[#7,O,S!D1])&!$([#7,O,S!D1]-!@[CD3]="
         "[N,O,S])&!$([CD3](=[N+])-!@[#7!D1])&!$([#7!D1]-!@[CD3]=[N+])]-,:;!@[!$"
         "(*#*)&!D1&!$(C(F)(F)F)&!$(C(Cl)(Cl)Cl)&!$(C(Br)(Br)Br)&!$(C([CH3])(["
-        "CH3])[CH3])]";
+        "CH3])[CH3])&!$([CH3])]";
     pattern_flyweight m(strict_pattern);
     return m.get().countMatches(mol);
   } else {
@@ -198,8 +197,8 @@ SMARTSCOUNTFUNC(NumHBD, "[N&!H0&v3,N&!H0&+1&v4,O&H1&+0,S&H1&+0,n&H1&+0]",
                 "2.0.1");
 SMARTSCOUNTFUNC(NumHBA,
                 "[$([O,S;H1;v2]-[!$(*=[O,N,P,S])]),$([O,S;H0;v2]),$([O,S;-]),$("
-                "[N;v3;!$(N-*=!@[O,N,P,S])]),$([nH0,o,s;+0])]",
-                "2.0.1");
+                "[N;v3;!$(N-*=!@[O,N,P,S])]),$([nH0X2,o,s;+0])]",
+                "2.0.2");
 SMARTSCOUNTFUNC(NumHeteroatoms, "[!#6;!#1]", "1.0.1");
 SMARTSCOUNTFUNC(NumAmideBonds, "C(=[O;!R])N", "1.0.0");
 
@@ -444,14 +443,19 @@ unsigned int calcNumSpiroAtoms(const ROMol &mol,
     atoms = &lAtoms;
   }
 
-  for (unsigned int i = 0; i < rInfo->atomRings().size(); ++i) {
-    const INT_VECT &ri = rInfo->atomRings()[i];
-    for (unsigned int j = i + 1; j < rInfo->atomRings().size(); ++j) {
-      const INT_VECT &rj = rInfo->atomRings()[j];
+  const auto atomRings = rInfo->atomRings();
+  for (unsigned int i = 0; i < atomRings.size(); ++i) {
+    const auto &ri = atomRings[i];
+    for (unsigned int j = i + 1; j < atomRings.size(); ++j) {
+      const auto &rj = atomRings[j];
       // EFF: using intersect here does more work and memory allocation than is
       // required
       INT_VECT inter;
-      Intersect(ri, rj, inter);
+      for (const auto atomIdx : ri) {
+        if (std::find(rj.begin(), rj.end(), atomIdx) != rj.end()) {
+          inter.push_back(atomIdx);
+        }
+      }
       if (inter.size() == 1) {
         if (std::find(atoms->begin(), atoms->end(), inter[0]) == atoms->end()) {
           atoms->push_back(inter[0]);
@@ -462,43 +466,15 @@ unsigned int calcNumSpiroAtoms(const ROMol &mol,
   return atoms->size();
 }
 
-const std::string NumBridgeheadAtomsVersion = "2.0.0";
+const std::string NumBridgeheadAtomsVersion = "3.0.0";
 unsigned int calcNumBridgeheadAtoms(const ROMol &mol,
                                     std::vector<unsigned int> *atoms) {
-  if (!mol.getRingInfo() || !mol.getRingInfo()->isSssrOrBetter()) {
-    MolOps::findSSSR(mol);
+  auto res = MolOps::findBridgeheadAtoms(mol);
+  if (atoms) {
+    atoms->clear();
+    atoms->insert(atoms->end(), res.begin(), res.end());
   }
-  const RingInfo *rInfo = mol.getRingInfo();
-  std::vector<unsigned int> lAtoms;
-  if (!atoms) {
-    atoms = &lAtoms;
-  }
-
-  for (unsigned int i = 0; i < rInfo->bondRings().size(); ++i) {
-    const INT_VECT &ri = rInfo->bondRings()[i];
-    for (unsigned int j = i + 1; j < rInfo->bondRings().size(); ++j) {
-      const INT_VECT &rj = rInfo->bondRings()[j];
-      // EFF: using intersect here does more work and memory allocation than is
-      // required
-      INT_VECT inter;
-      Intersect(ri, rj, inter);
-      if (inter.size() > 1) {
-        INT_VECT atomCounts(mol.getNumAtoms(), 0);
-        for (auto ii : inter) {
-          atomCounts[mol.getBondWithIdx(ii)->getBeginAtomIdx()] += 1;
-          atomCounts[mol.getBondWithIdx(ii)->getEndAtomIdx()] += 1;
-        }
-        for (unsigned int ti = 0; ti < atomCounts.size(); ++ti) {
-          if (atomCounts[ti] == 1) {
-            if (std::find(atoms->begin(), atoms->end(), ti) == atoms->end()) {
-              atoms->push_back(ti);
-            }
-          }
-        }
-      }
-    }
-  }
-  return atoms->size();
+  return res.size();
 }
 
 namespace {

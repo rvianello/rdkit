@@ -7,10 +7,19 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-#include <iostream>
+#include <ostream>
 #include "MonomerInfo.h"
 
 using namespace RDKit;
+
+AtomMonomerInfo *AtomMonomerInfo::copy() const {
+  if (d_monomerType == PDBRESIDUE) {
+    return new AtomPDBResidueInfo(d_name, 0, "", d_residueName, d_residueNumber,
+                                  d_chainId, "", 1.0, 0.0, false, 0, 0,
+                                  d_monomerClass);
+  }
+  return new AtomMonomerInfo(*this);
+}
 
 //! allows AtomPDBResidueInfo objects to be dumped to streams
 std::ostream &operator<<(std::ostream &target, const AtomPDBResidueInfo &apri) {

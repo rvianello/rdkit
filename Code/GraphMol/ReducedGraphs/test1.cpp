@@ -1,4 +1,3 @@
-// $Id$
 //
 //  Copyright (C) 2013 Greg Landrum
 //
@@ -10,6 +9,7 @@
 //
 
 #include <RDGeneral/test.h>
+#include <GraphMol/MolOps.h>
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
@@ -17,6 +17,8 @@
 #include <DataStructs/ExplicitBitVect.h>
 
 #include <RDGeneral/RDLog.h>
+
+#include <memory>
 #include <string>
 
 using namespace RDKit;
@@ -188,6 +190,39 @@ void testCanRetrieveProp() {
   BOOST_LOG(rdInfoLog) << "done" << std::endl;
 }
 
+void testGithub8201() {
+  BOOST_LOG(rdInfoLog) << "testing Github8201 : not filling last bits."
+                       << std::endl;
+  const auto m = "c4ccc(C(CCCCCCCCCCC(c1ccccc1)C2CCNCC2)C3CCNCC3)cc4"_smiles;
+  TEST_ASSERT(m);
+  RDNumeric::DoubleVector *fp = ReducedGraphs::getErGFingerprint(*m);
+  TEST_ASSERT(fp->size() == 315);
+  TEST_ASSERT((*fp)[314] == 1.0);
+  BOOST_LOG(rdInfoLog) << "done" << std::endl;
+  delete fp;
+}
+
+void testCachedDistanceMatrix() {
+  BOOST_LOG(rdInfoLog)
+      << "testing ErG fingerprint after a distance matrix was cached"
+      << std::endl;
+  std::string smi = "C=C/C(C)=C/C[C@H]1OC1(C)C";
+  std::unique_ptr<ROMol> fresh(SmilesToMol(smi));
+  std::unique_ptr<ROMol> cached(SmilesToMol(smi));
+  TEST_ASSERT(fresh);
+  TEST_ASSERT(cached);
+  // populate the molecule-level computed distance-matrix cache:
+  MolOps::getDistanceMat(*cached);
+  std::unique_ptr<RDNumeric::DoubleVector> fp1(
+      ReducedGraphs::getErGFingerprint(*fresh));
+  std::unique_ptr<RDNumeric::DoubleVector> fp2(
+      ReducedGraphs::getErGFingerprint(*cached));
+  TEST_ASSERT(fp1->size() == fp2->size());
+  for (unsigned int i = 0; i < fp1->size(); ++i) {
+    TEST_ASSERT((*fp1)[i] == (*fp2)[i]);
+  }
+}
+
 int main(int argc, char *argv[]) {
   (void)argc;
   (void)argv;
@@ -195,5 +230,7 @@ int main(int argc, char *argv[]) {
   test1();
   test2();
   testCanRetrieveProp();
+  testGithub8201();
+  testCachedDistanceMatrix();
   return 0;
 }

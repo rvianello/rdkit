@@ -1,4 +1,3 @@
-// $Id$
 //
 //  Copyright (C) 2002-2010 Greg Landrum and Rational Discovery LLC
 //   @@ All Rights Reserved @@
@@ -18,9 +17,9 @@ namespace python = boost::python;
 
 typedef double real;
 
-extern "C" void distdriver_(boost::int64_t *n, boost::int64_t *len, real *dists,
-                            boost::int64_t *toggle, boost::int64_t *ia,
-                            boost::int64_t *ib, real *crit);
+extern "C" int distdriver_(boost::int64_t *n, boost::int64_t *len, real *dists,
+                           boost::int64_t *toggle, boost::int64_t *ia,
+                           boost::int64_t *ib, real *crit);
 
 //
 // Rather than deal with any nonsense like trying to get
@@ -75,6 +74,8 @@ static PyObject *Clustering_MurtaghCluster(python::object data, int nPts,
     throw_value_error("PyArray_Type expected as input");
     return nullptr;
   }
+
+  python::handle<> dataOwner(reinterpret_cast<PyObject *>(dataContig));
 
   ia = (boost::int64_t *)calloc(nPts, sizeof(boost::int64_t));
   auto ia_capsule = PyCapsule_New(ia, nullptr, capsule_cleanup);
@@ -133,6 +134,8 @@ static PyObject *Clustering_MurtaghDistCluster(python::object data, int nPts,
     throw_value_error("PyArray_Type expected as input");
     return nullptr;
   }
+
+  python::handle<> dataOwner(reinterpret_cast<PyObject *>(dataContig));
 
   ia = (boost::int64_t *)calloc(nPts, sizeof(boost::int64_t));
   auto ia_capsule = PyCapsule_New(ia, nullptr, capsule_cleanup);

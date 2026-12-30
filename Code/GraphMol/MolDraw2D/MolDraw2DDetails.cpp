@@ -9,8 +9,13 @@
 //
 
 #include <GraphMol/MolDraw2D/MolDraw2DDetails.h>
+#include <GraphMol/MolDraw2D/MolDraw2DSGroupData.h>
 #include <GraphMol/MolDraw2D/StringRect.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/FileParsers/FileParserUtils.h>
+#include <GraphMol/SubstanceGroup.h>
+#include <Geometry/Transform2D.h>
+#include <RDGeneral/types.h>
 
 #include <cmath>
 #ifndef M_PI
@@ -342,17 +347,25 @@ std::vector<std::tuple<Point2D, Point2D, Point2D, Point2D>> getWavyLineSegments(
 RDKIT_MOLDRAW2D_EXPORT void calcArrowHead(Point2D &arrowEnd, Point2D &arrow1,
                                           Point2D &arrow2,
                                           const Point2D &arrowBegin,
-                                          bool asPolygon, double frac,
+                                          double frac, double lineWidth,
                                           double angle) {
+  if (angle < 1.0e-6) {
+    return;
+  }
+  // Allow for the mitre.
+  double adjuster = 0.5 * lineWidth / sin(angle);
+  double len = (arrowBegin - arrowEnd).length();
+  if (len > 1.0e-6) {
+    double adjLen = len - adjuster;
+    arrowEnd.x = arrowBegin.x + (arrowEnd.x - arrowBegin.x) * adjLen / len;
+    arrowEnd.y = arrowBegin.y + (arrowEnd.y - arrowBegin.y) * adjLen / len;
+  }
+
   auto delta = arrowBegin - arrowEnd;
   double cos_angle = std::cos(angle), sin_angle = std::sin(angle);
-  // to have the arrowhead a consistent fraction of the line length, we need
-  // the hypotenuse
+  // To have the arrowhead a consistent fraction of the line length, we need
+  // the hypotenuse.
   frac /= cos_angle;
-  if (asPolygon) {
-    // allow for the mitring, using an empirically derived guess.
-    arrowEnd += delta * 0.1;
-  }
   arrow1 = arrowEnd;
   arrow1.x += frac * (delta.x * cos_angle + delta.y * sin_angle);
   arrow1.y += frac * (delta.y * cos_angle - delta.x * sin_angle);
@@ -416,6 +429,100 @@ void adjustLineEndForEllipse(const Point2D &centre, double xradius,
     }
     p2 = t_to_point(t);
   }
+}
+
+// ****************************************************************************
+std::vector<SGroupDataLabel> getSGroupDataLabels(const ROMol &mol,
+                                                 double rotate) {
+  std::vector<SGroupDataLabel> result;
+  if (!mol.getNumConformers()) {
+    return result;
+  }
+  const auto &sgs = getSubstanceGroups(mol);
+  if (sgs.empty()) {
+    return result;
+  }
+
+  double rot = rotate * M_PI / 180.0;
+  RDGeom::Transform2D tform;
+  tform.SetTransform(Point2D(0.0, 0.0), rot);
+
+  const auto &conf = mol.getConformer();
+  for (const auto &sg : sgs) {
+    std::string typ;
+    if (!sg.getPropIfPresent("TYPE", typ) || typ != "DAT") {
+      continue;
+    }
+
+    std::string text;
+    if (sg.hasProp("DATAFIELDS")) {
+      STR_VECT dfs = sg.getProp<STR_VECT>("DATAFIELDS");
+      for (const auto &df : dfs) {
+        text += df + "|";
+      }
+      text.pop_back();
+    }
+    if (text.empty()) {
+      continue;
+    }
+
+    int atomIdx = -1;
+    if (!sg.getAtoms().empty()) {
+      atomIdx = sg.getAtoms()[0];
+    }
+
+    bool located = false;
+    std::string fieldDisp;
+    Point2D pos(0.0, 0.0);
+    if (sg.getPropIfPresent("FIELDDISP", fieldDisp)) {
+      double xp =
+          FileParserUtils::stripSpacesAndCast<double>(fieldDisp.substr(0, 10));
+      double yp =
+          FileParserUtils::stripSpacesAndCast<double>(fieldDisp.substr(10, 10));
+      // we always invert y for the molecule coords
+      pos = Point2D{xp, -yp};
+
+      if (fieldDisp[25] == 'R') {
+        if (atomIdx < 0) {
+          // no atom to anchor relative position to, skip
+          continue;
+        } else if (fabs(xp) > 1e-3 || fabs(yp) > 1e-3) {
+          // opposite sign for y
+          pos.x += conf.getAtomPos(atomIdx).x;
+          pos.y -= conf.getAtomPos(atomIdx).y;
+          located = true;
+        }
+      } else {
+        // Absolute position - check for centroid offset set by drawing pipeline
+        if (mol.hasProp("_centroidx")) {
+          Point2D centroid;
+          mol.getProp("_centroidx", centroid.x);
+          mol.getProp("_centroidy", centroid.y);
+          // opposite sign for y
+          pos.x += centroid.x;
+          pos.y -= centroid.y;
+        }
+        located = true;
+      }
+      tform.TransformPoint(pos);
+    }
+
+    if (!located) {
+      if (atomIdx >= 0) {
+        const auto &p = conf.getAtomPos(atomIdx);
+        pos = Point2D{p.x, p.y};
+      } else {
+        BOOST_LOG(rdWarningLog)
+            << "FIELDDISP info not found for DAT SGroup which isn't "
+               "associated with an atom. SGroup will not be included."
+            << std::endl;
+        continue;
+      }
+    }
+
+    result.push_back({text, pos, located, atomIdx});
+  }
+  return result;
 }
 
 }  // namespace MolDraw2D_detail

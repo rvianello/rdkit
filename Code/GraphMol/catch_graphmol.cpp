@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2018-2024 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2018-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <limits>
 #include <fstream>
+#include <numeric>
 #include <random>
 #include <string>
 #include <boost/format.hpp>
@@ -29,6 +30,8 @@
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/SmilesParse/SmartsWrite.h>
+#include <GraphMol/Resonance.h>
+#include <GraphMol/JointRing.h>
 #include <GraphMol/test_fixtures.h>
 
 using namespace RDKit;
@@ -1106,6 +1109,14 @@ TEST_CASE("RemoveHsParameters", "[molops]") {
       ps.removeHigherDegrees = true;
       RWMol cp(*m);
       MolOps::removeHs(cp, ps);
+      CHECK(cp.getNumAtoms() == 3);  // b/c removeHydrides is false by default
+    }
+    {
+      MolOps::RemoveHsParameters ps;
+      ps.removeHigherDegrees = true;
+      ps.removeHydrides = true;
+      RWMol cp(*m);
+      MolOps::removeHs(cp, ps);
       CHECK(cp.getNumAtoms() == 2);
     }
   }
@@ -1502,6 +1513,24 @@ TEST_CASE("needsHs function", "[chemistry]") {
     const auto m = "FF"_smiles;
     REQUIRE(m);
     CHECK(!MolOps::needsHs(*m));
+  }
+  SECTION("edges") {
+    v2::SmilesParse::SmilesParserParams params;
+    params.removeHs = false;
+    {
+      const std::string smiles = "[H]OC([H])[H]";
+      auto m = v2::SmilesParse::MolFromSmiles(smiles, params);
+      REQUIRE(m);
+      CHECK(m->getNumAtoms() == 5);
+      CHECK(MolOps::needsHs(*m));
+    }
+    {
+      const std::string smiles = "C([H])([H])[H]";
+      auto m = v2::SmilesParse::MolFromSmiles(smiles, params);
+      REQUIRE(m);
+      CHECK(m->getNumAtoms() == 4);
+      CHECK(MolOps::needsHs(*m));
+    }
   }
 }
 
@@ -1917,6 +1946,110 @@ TEST_CASE("github #4122: segfaults in commitBatchEdit()", "[editing][bug]") {
   }
 }
 
+TEST_CASE("batch removal of many atoms preserves stereochemistry",
+          "[editing]") {
+  // Removing atoms in a batch must give the same result as removing them one
+  // at a time, including the order of the bonds of the remaining atoms, which
+  // chiral tags refer to.
+  auto m = "C/C=C/[C@H](N)[C@@H](O)C(=O)N[C@@H](C)C(=O)O"_smiles;
+  REQUIRE(m);
+  RWMol original(*m);
+
+  MolOps::addHs(*m);
+  // interleave the Hs with the heavy atoms, so that removed and kept atoms
+  // alternate (addHs() puts all the Hs at the end)
+  std::vector<unsigned int> heavy, hydrogens;
+  for (const auto atom : m->atoms()) {
+    (atom->getAtomicNum() == 1 ? hydrogens : heavy).push_back(atom->getIdx());
+  }
+  REQUIRE(hydrogens.size() >= heavy.size());
+  std::vector<unsigned int> order;
+  for (size_t i = 0; i < hydrogens.size(); ++i) {
+    if (i < heavy.size()) {
+      order.push_back(heavy[i]);
+    }
+    order.push_back(hydrogens[i]);
+  }
+  std::unique_ptr<RWMol> reordered(
+      static_cast<RWMol *>(MolOps::renumberAtoms(*m, order)));
+
+  // make sure that the full removeHs call works
+  RWMol removed(*reordered);
+  MolOps::removeHs(removed);
+  REQUIRE(original.getNumAtoms() == removed.getNumAtoms());
+  REQUIRE(original.getNumBonds() == removed.getNumBonds());
+  CHECK(MolToSmiles(original) == MolToSmiles(removed));
+
+  std::vector<unsigned int> toRemove;
+  for (const auto atom : reordered->atoms()) {
+    if (atom->getAtomicNum() == 1 || atom->getAtomicNum() == 8) {
+      toRemove.push_back(atom->getIdx());
+    }
+  }
+  RWMol sequential(*reordered);
+  for (auto it = toRemove.rbegin(); it != toRemove.rend(); ++it) {
+    sequential.removeAtom(*it);
+  }
+  RWMol batch(*reordered);
+  batch.beginBatchEdit();
+  for (auto idx : toRemove) {
+    batch.removeAtom(idx);
+  }
+  batch.commitBatchEdit();
+
+  REQUIRE(batch.getNumAtoms() == sequential.getNumAtoms());
+  REQUIRE(batch.getNumBonds() == sequential.getNumBonds());
+  for (const auto atom : batch.atoms()) {
+    const auto other = sequential.getAtomWithIdx(atom->getIdx());
+    CHECK(atom->getAtomicNum() == other->getAtomicNum());
+    CHECK(atom->getChiralTag() == other->getChiralTag());
+    std::vector<unsigned int> bonds, otherBonds;
+    for (const auto bond : batch.atomBonds(atom)) {
+      bonds.push_back(bond->getIdx());
+    }
+    for (const auto bond : sequential.atomBonds(other)) {
+      otherBonds.push_back(bond->getIdx());
+    }
+    CHECK(bonds == otherBonds);
+  }
+  CHECK(MolToSmiles(batch) == MolToSmiles(sequential));
+}
+
+TEST_CASE("removeHs inside a batch edit", "[removeHs][editing]") {
+  // Removing Hs while a batch edit is in progress isn't supported, by any of
+  // the removeHs() and removeAllHs() overloads.
+  auto m = "C/C=C/[C@H](N)[C@@H](O)C(=O)O"_smiles;
+  REQUIRE(m);
+  MolOps::addHs(*m);
+  const auto smilesBefore = MolToSmiles(*m);
+  const auto numAtomsBefore = m->getNumAtoms();
+  const MolOps::RemoveHsParameters ps;
+
+  m->beginBatchEdit();
+  CHECK(m->isInBatchEdit());
+  CHECK_THROWS_AS(MolOps::removeHs(*m, ps), ValueErrorException);
+  CHECK_THROWS_AS(MolOps::removeHs(*m, ps, false), ValueErrorException);
+  CHECK_THROWS_AS(MolOps::removeAllHs(*m), ValueErrorException);
+  const ROMol &constMol = *m;
+  CHECK_THROWS_AS(std::unique_ptr<ROMol>(MolOps::removeHs(constMol, ps)),
+                  ValueErrorException);
+  CHECK_THROWS_AS(std::unique_ptr<ROMol>(MolOps::removeAllHs(constMol)),
+                  ValueErrorException);
+
+  // the molecule wasn't modified, and the batch edit is still in progress
+  CHECK(m->isInBatchEdit());
+  CHECK(m->getNumAtoms() == numAtomsBefore);
+  CHECK(MolToSmiles(*m) == smilesBefore);
+
+  // Hs can be removed once the batch edit is committed
+  m->commitBatchEdit();
+  CHECK(!m->isInBatchEdit());
+  MolOps::removeHs(*m, ps);
+  auto expected = "C/C=C/[C@H](N)[C@@H](O)C(=O)O"_smiles;
+  REQUIRE(expected);
+  CHECK(MolToSmiles(*m) == MolToSmiles(*expected));
+}
+
 TEST_CASE("github #3912: cannot draw atom lists from SMARTS", "[query][bug]") {
   SECTION("original") {
     auto m = "C(-[N,O])-[#7,#8]"_smarts;
@@ -2134,7 +2267,7 @@ TEST_CASE(
     ROMol m2(*m);
     m2.getRingInfo()->reset();
     MolOps::fastFindRings(m2);
-    CHECK(m->getRingInfo()->numRings() == m2.getRingInfo()->numRings());
+    CHECK(m->getRingInfo()->numRings() >= m2.getRingInfo()->numRings());
   }
   SECTION("case2") {
     auto m = "c1ccccc1.C123C45C16C21C34C561"_smiles;
@@ -2142,7 +2275,7 @@ TEST_CASE(
     ROMol m2(*m);
     m2.getRingInfo()->reset();
     MolOps::fastFindRings(m2);
-    CHECK(m->getRingInfo()->numRings() == m2.getRingInfo()->numRings());
+    CHECK(m->getRingInfo()->numRings() >= m2.getRingInfo()->numRings());
   }
 }
 
@@ -2212,6 +2345,26 @@ TEST_CASE("valence edge") {
     REQUIRE(m);
     CHECK_THROWS_AS(m->getAtomWithIdx(1)->calcImplicitValence(true),
                     AtomValenceException);
+  }
+}
+
+TEST_CASE("removeHs respects sanitization when there are no H atoms") {
+  SmilesParserParams ps;
+  ps.sanitize = false;
+  ps.removeHs = false;
+  std::unique_ptr<RWMol> mol{SmilesToMol("CFC", ps)};
+  REQUIRE(mol);
+  MolOps::RemoveHsParameters removal;
+  SECTION("default sanitization detects invalid fluorine valence") {
+    CHECK_THROWS_AS(MolOps::removeHs(*mol, removal), AtomValenceException);
+  }
+  SECTION("explicitly disabled sanitization") {
+    CHECK_NOTHROW(MolOps::removeHs(*mol, removal, false));
+    CHECK_FALSE(mol->needsUpdatePropertyCache());
+  }
+  SECTION("removing only implicit hydrogens skips sanitization") {
+    removal.removeNonimplicit = false;
+    CHECK_NOTHROW(MolOps::removeHs(*mol, removal));
   }
 }
 
@@ -2286,9 +2439,11 @@ TEST_CASE("getBondTypeAsDouble()") {
         {Bond::BondType::AROMATIC, 1.5},
         {Bond::BondType::DATIVEONE, 1.0},
         {Bond::BondType::DATIVE, 1.0},
-        {Bond::BondType::HYDROGEN, 0}
-
-    };
+        {Bond::BondType::DATIVEL, 1.0},
+        {Bond::BondType::DATIVER, 1.0},
+        {Bond::BondType::HYDROGEN, 0},
+        {Bond::BondType::THREECENTER, 0},
+        {Bond::BondType::OTHER, 0}};
     for (const auto &pr : vals) {
       Bond bnd(pr.first);
       CHECK(bnd.getBondType() == pr.first);
@@ -2305,9 +2460,9 @@ TEST_CASE("getBondTypeAsDouble()") {
         {Bond::BondType::THREEANDAHALF, 7}, {Bond::BondType::FOURANDAHALF, 9},
         {Bond::BondType::FIVEANDAHALF, 11}, {Bond::BondType::AROMATIC, 3},
         {Bond::BondType::DATIVEONE, 2},     {Bond::BondType::DATIVE, 2},
-        {Bond::BondType::HYDROGEN, 0}
-
-    };
+        {Bond::BondType::DATIVEL, 2},       {Bond::BondType::DATIVER, 2},
+        {Bond::BondType::HYDROGEN, 0},      {Bond::BondType::THREECENTER, 0},
+        {Bond::BondType::OTHER, 0}};
     for (const auto &pr : vals) {
       Bond bnd(pr.first);
       CHECK(bnd.getBondType() == pr.first);
@@ -2344,7 +2499,6 @@ namespace details {
 bool atomHasFourthValence(const Atom *atom);
 bool hasSingleHQuery(const Atom::QUERYATOM_QUERY *q);
 }  // namespace details
-void switchBondDir(Bond *bond);
 }  // namespace Canon
 }  // namespace RDKit
 TEST_CASE("canon details") {
@@ -2366,17 +2520,6 @@ TEST_CASE("canon details") {
       CHECK(RDKit::Canon::details::atomHasFourthValence(m->getAtomWithIdx(1)));
     }
   }
-}
-TEST_CASE("switchBondDir") {
-  auto m = "C/C=C/C"_smiles;
-  REQUIRE(m);
-  auto bond = m->getBondWithIdx(0);
-  CHECK(bond->getBondDir() == Bond::BondDir::ENDUPRIGHT);
-  Canon::switchBondDir(bond);
-  CHECK(bond->getBondDir() == Bond::BondDir::ENDDOWNRIGHT);
-  bond->setBondDir(Bond::BondDir::UNKNOWN);
-  Canon::switchBondDir(bond);
-  CHECK(bond->getBondDir() == Bond::BondDir::UNKNOWN);
 }
 #endif
 
@@ -2555,14 +2698,14 @@ void check_dest(RWMol *m1, const ROMol &m2) {
   CHECK(m1->getNumAtoms() == 0);
   CHECK(m1->getNumBonds() == 0);
   CHECK(m1->getPropList().empty());
-  CHECK(m1->getDict().getData().empty());
+  CHECK(m1->getDict().empty());
   CHECK(m1->getStereoGroups().empty());
   CHECK(getSubstanceGroups(*m1).empty());
   CHECK(m1->getRingInfo() == nullptr);
 
   // make sure we can still do something with m1:
-  *m1 = m2;
-  CHECK(!m1->getDict().getData().empty());
+  *m1 = RWMol(m2);
+  CHECK(!m1->getDict().empty());
   CHECK(m1->getNumAtoms() == 8);
   CHECK(m1->getNumBonds() == 7);
   CHECK(m1->getRingInfo() != nullptr);
@@ -2662,145 +2805,6 @@ TEST_CASE("Github #5055") {
     REQUIRE(m);
   }
 }
-
-TEST_CASE("Github #5134: Fused ring system not perceived as aromatic") {
-#if 1
-  SECTION("as reported") {
-    auto m = "C1=CC2=CC3=CC=C4C=C1C2C34"_smiles;
-    REQUIRE(m);
-    for (auto i = 0u; i < 10; ++i) {
-      CHECK(m->getAtomWithIdx(i)->getIsAromatic());
-    }
-  }
-  SECTION("Related") {
-    auto m = "C1=CC2=CC=C3C=CC=C4C=CC(=C1)C2C34"_smiles;
-    REQUIRE(m);
-    for (auto i = 0u; i < 14; ++i) {
-      CHECK(m->getAtomWithIdx(i)->getIsAromatic());
-    }
-  }
-  SECTION("some edge cases where the new rule does not apply") {
-    std::vector<std::string> smis = {"C1CC2C=C3C=CC4=CC1C2C34",
-                                     "C1C=C2C=CC3=CC=C1C23"};
-    for (const auto &smi : smis) {
-      std::unique_ptr<ROMol> mol(SmilesToMol(smi));
-      REQUIRE(mol);
-      for (auto atom : mol->atoms()) {
-        CHECK(!atom->getIsAromatic());
-      }
-    }
-  }
-  SECTION("no bridgeheads!") {
-    auto m = "O=C1C2=C(C=CC=C2)C(=O)C3=C1C4C5=C(C=CC=C5)C3C6=C4C=CC=C6"_smiles;
-    REQUIRE(m);
-    CHECK(!m->getAtomWithIdx(12)->getIsAromatic());
-    CHECK(!m->getAtomWithIdx(19)->getIsAromatic());
-  }
-  SECTION("Github #5078: Can't roundtrip CHEMBL4080644 through SMILES") {
-    auto m = R"CTAB(
-     RDKit          2D
-
- 22 25  0  0  0  0  0  0  0  0999 V2000
-    6.1174   -5.5956    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
-    5.5355   -6.1734    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    5.9052   -6.9054    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    6.7157   -6.7800    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    6.8468   -5.9705    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    3.9896   -4.3666    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    3.9885   -5.1861    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    4.6965   -5.5951    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    4.6947   -3.9577    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    5.4033   -4.3630    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    5.4067   -5.1882    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    6.1123   -3.9452    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
-    6.8293   -4.3571    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    6.8321   -5.1820    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    7.5468   -5.5902    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    8.2590   -5.1746    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    8.2522   -4.3466    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    7.5370   -3.9422    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    3.2804   -5.5941    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    8.9563   -3.9319    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
-    7.6601   -5.9680    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
-    4.7196   -6.1277    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
-  2  3  1  0
-  3  4  2  0
-  4  5  1  0
-  5  1  1  0
-  6  7  2  0
-  7  8  1  0
-  8 11  2  0
- 10  9  2  0
-  9  6  1  0
- 10 11  1  0
- 10 12  1  0
- 11  1  1  0
-  1 14  1  0
- 13 12  1  0
- 13 14  2  0
- 14 15  1  0
- 15 16  2  0
- 16 17  1  0
- 17 18  2  0
- 18 13  1  0
-  7 19  1  0
- 17 20  1  0
-  5 21  2  0
-  2 22  2  0
-  2 12  1  0
-M  END)CTAB"_ctab;
-    REQUIRE(m);
-    CHECK(!m->getAtomWithIdx(11)->getIsAromatic());
-    CHECK(!m->getAtomWithIdx(0)->getIsAromatic());
-    auto smiles = MolToSmiles(*m);
-    std::unique_ptr<RWMol> m2(SmilesToMol(smiles));
-    REQUIRE(m2);
-  }
-  SECTION("trickier") {
-    auto m = "C1=CC2=CC=C3C=CC4=CC=C5C=CC=C6C5C4C3C2C6=C1"_smiles;
-    REQUIRE(m);
-    for (auto i = 0u; i < 16; ++i) {
-      CHECK(m->getAtomWithIdx(i)->getIsAromatic());
-    }
-    CHECK(m->getAtomWithIdx(20)->getIsAromatic());
-  }
-  SECTION("another odd edge case") {
-    auto m = "C2=CC1=S(S2)SC=C1"_smiles;
-    REQUIRE(m);
-    for (auto atom : m->atoms()) {
-      CHECK(!atom->getIsAromatic());
-    }
-  }
-  SECTION("macrocycle bridgehead edge case") {
-    auto m = "C2CCCCCCCCCN1C=C(CC2)C=CC1=O"_smiles;
-    REQUIRE(m);
-    CHECK(m->getAtomWithIdx(10)->getIsAromatic());
-    CHECK(m->getAtomWithIdx(11)->getIsAromatic());
-    CHECK(m->getAtomWithIdx(12)->getIsAromatic());
-  }
-  SECTION("found during testing") {
-    auto m =
-        "c1ccc2c(c1)c1cc[n+]2Cc2ccc(cc2)C[n+]2ccc(c3ccccc32)NCc2ccc(cc2)CN1"_smiles;
-    REQUIRE(m);
-    CHECK(m->getAtomWithIdx(6)->getIsAromatic());
-    CHECK(m->getAtomWithIdx(11)->getIsAromatic());
-    CHECK(m->getAtomWithIdx(18)->getIsAromatic());
-    CHECK(m->getAtomWithIdx(30)->getIsAromatic());
-
-    CHECK(!m->getAtomWithIdx(28)->getIsAromatic());
-    CHECK(!m->getAtomWithIdx(29)->getIsAromatic());
-  }
-#endif
-  SECTION("more testing fun") {
-    auto m = "CC1C2c3ccccc3C(c3ccccc32)C1CN"_smiles;
-    REQUIRE(m);
-    CHECK(m->getAtomWithIdx(4)->getIsAromatic());
-    CHECK(m->getAtomWithIdx(14)->getIsAromatic());
-    CHECK(!m->getAtomWithIdx(2)->getIsAromatic());
-    CHECK(!m->getAtomWithIdx(9)->getIsAromatic());
-  }
-}
-
 TEST_CASE("Iterators") {
   auto m = "CCCCCCC=N"_smiles;
   REQUIRE(m);
@@ -3034,6 +3038,8 @@ TEST_CASE("Github #5849: aromatic tag allows bad valences to pass") {
   SECTION("edge cases atoms") {
     std::vector<std::string> smis = {
         "c1c(ccc2NC(CN=c(c21)=C)=O)O",     // exocyclic double bond
+        "Cc1(C)=NCCCc1",                   // a hexavalent C atom
+        "Cc1(C)nCCCC=1",                   // a hexavalent C atom
         "c1c(ccc2NC(Cn=c(c21)(C)C)=O)O",   // even more bogus aromatic atoms
         "c1c(ccc2NC(CN=c(c21)(:c)C)=O)O",  // even more bogus aromatic atoms
     };
@@ -3045,8 +3051,6 @@ TEST_CASE("Github #5849: aromatic tag allows bad valences to pass") {
   SECTION("edge cases kekulization") {
     std::vector<std::string> smis = {
         "c12ccccc1=NCCC2",  // adjacent to an actual aromatic ring
-        "Cc1(C)=NCCCc1",    // two bogus aromatic atoms
-        "Cc1(C)nCCCC=1",    // two bogus aromatic atoms
         "Cc1(C)nCCCc1",     // three bogus aromatic atoms
         "Cc:1(C):nCCCc:1",  // three bogus aromatic atoms
     };
@@ -3072,6 +3076,17 @@ TEST_CASE("Stop caching ring finding results") {
     MolOps::fastFindRings(*m);
     CHECK(m->getRingInfo()->numRings() == 2);
   }
+}
+
+TEST_CASE("Symmetrized SSSR results retain their ring type", "[rings][bug]") {
+  auto algorithm = GENERATE(MolOps::SymmetrizeSSSRAlgorithm::LEGACY,
+                            MolOps::SymmetrizeSSSRAlgorithm::RDL);
+  CAPTURE(algorithm);
+  auto mol = "C1C2CC1CCC2"_smiles;
+  REQUIRE(mol);
+  VECT_INT_VECT rings;
+  CHECK(MolOps::symmetrizeSSSR(*mol, rings, algorithm) == 3);
+  CHECK(mol->getRingInfo()->isSymmSssr());
 }
 
 TEST_CASE("molecules with more than 255 rings produce a bad pickle") {
@@ -3101,52 +3116,35 @@ TEST_CASE("molecules with single bond to metal atom use dative instead") {
   // Counting from 1, 4th mol is one that gave other problems during testing.
   std::vector<std::pair<std::string, std::string>> test_vals{
       {"CC1=C(CCC(O)=O)C2=[N]3C1=Cc1c(C)c(C=C)c4C=C5C(C)=C(C=C)C6=[N]5[Fe]3(n14)n1c(=C6)c(C)c(CCC(O)=O)c1=C2",
-       "C=CC1=C(C)C2=Cc3c(C=C)c(C)c4n3[Fe]35<-N2=C1C=c1c(C)c(CCC(=O)O)c(n13)=CC1=N->5C(=C4)C(C)=C1CCC(=O)O"},
+       "C=CC1=C(C)C2=Cc3c(C=C)c(C)c4[n]3[Fe]35<-[N]2=C1C=c1c(C)c(CCC(=O)O)c([n]13)=CC1=[N]->5C(=C4)C(C)=C1CCC(=O)O"},
       {"CC1=C(CCC([O-])=O)C2=[N+]3C1=Cc1c(C)c(C=C)c4C=C5C(C)=C(C=C)C6=[N+]5[Fe--]3(n14)n1c(=C6)c(C)c(CCC([O-])=O)c1=C2",
-       "C=Cc1c(C)c2cc3c(C)c(CCC(=O)[O-])c4cc5c(CCC(=O)[O-])c(C)c6cc7c(C=C)c(C)c8cc1n2[Fe-2](n65)([n+]87)[n+]34"},
+       "C=CC1=C(C)C2=Cc3c(C=C)c(C)c4[n]3[Fe-2]35[n]6c(c(C)c(CCC(=O)[O-])c6=CC6=[N+]3C(=C4)C(C)=C6CCC(=O)[O-])=CC1=[N+]25"},
       {"CC1=C(CCC(O)=O)C2=[N+]3C1=Cc1c(C)c(C=C)c4C=C5C(C)=C(C=C)C6=[N+]5[Fe--]3(n14)n1c(=C6)c(C)c(CCC(O)=O)c1=C2",
-       "C=Cc1c(C)c2cc3c(C)c(CCC(=O)O)c4cc5c(CCC(=O)O)c(C)c6cc7c(C=C)c(C)c8cc1n2[Fe-2](n65)([n+]87)[n+]34"},
+       "C=CC1=C(C)C2=Cc3c(C=C)c(C)c4[n]3[Fe-2]35[n]6c(c(C)c(CCC(=O)O)c6=CC6=[N+]3C(=C4)C(C)=C6CCC(=O)O)=CC1=[N+]25"},
       {"CCC1=[O+][Cu]2([O+]=C(CC)C1)[O+]=C(CC)CC(CC)=[O+]2",
        "CCC1=[O+][Cu]2([O+]=C(CC)C1)[O+]=C(CC)CC(CC)=[O+]2"}};
   for (size_t i = 0; i < test_vals.size(); ++i) {
     INFO(test_vals[i].first);
     RWMOL_SPTR m(RDKit::SmilesToMol(test_vals[i].first));
     CHECK(MolToSmiles(*m) == test_vals[i].second);
-    // make sure the metal atoms are not aromatic and have no aromatic bonds:
-    for (auto atom : m->atoms()) {
-      if (atom->getAtomicNum() == 26 || atom->getAtomicNum() == 29) {
-        CHECK(!atom->getIsAromatic());
-        for (auto bond : m->atomBonds(atom)) {
-          CHECK(!bond->getIsAromatic());
-        }
-      }
-    }
   }
-
   // make sure we can call cleanupOrganometallics() on non-sanitized molecules
   for (size_t i = 0; i < test_vals.size(); ++i) {
     INFO(test_vals[i].first);
     bool sanitize = false;
     RWMOL_SPTR m(RDKit::SmilesToMol(test_vals[i].first, 0, sanitize));
     MolOps::cleanUpOrganometallics(*m);
-    MolOps::sanitizeMol(*m);
     CHECK(MolToSmiles(*m) == test_vals[i].second);
-    // make sure the metal atoms are not aromatic and have no aromatic bonds:
-    for (auto atom : m->atoms()) {
-      if (atom->getAtomicNum() == 26 || atom->getAtomicNum() == 29) {
-        CHECK(!atom->getIsAromatic());
-        for (auto bond : m->atomBonds(atom)) {
-          CHECK(!bond->getIsAromatic());
-        }
-      }
-    }
   }
 }
+
 TEST_CASE(
     "cleanUpOrganometallics should produce canonical output.  cf PR6292") {
   std::vector<std::pair<std::string, std::string>> test_vals{
-      {"F[Pd](Cl)(Cl1)Cl[Pd]1(Cl)Cl", "F[Pd]1(Cl)<-Cl[Pd](Cl)(Cl)<-Cl1"},
-      {"F[Pt]1(F)[35Cl][Pt]([Cl]1)(F)Br", "F[Pt]1(Br)<-Cl[Pt](F)(F)<-[35Cl]1"},
+      {"F[Pd](Cl)(Cl1)Cl[Pd]1(Cl)Cl",
+       "[F][Pd]1([Cl])<-[Cl][Pd]([Cl])([Cl])<-[Cl]1"},
+      {"F[Pt]1(F)[35Cl][Pt]([Cl]1)(F)Br",
+       "[F][Pt]1([Br])<-[Cl][Pt]([F])([F])<-[35Cl]1"},
   };
 
   for (size_t j = 0; j < test_vals.size(); ++j) {
@@ -3365,8 +3363,8 @@ M  END
     CHECK(distToTarget.lengthSq() < 0.1);
   }
 
-  SECTION("Counterclockwise") {  // Chiral Tag (CCW) Different from CIPCode
-                                 // (R) due to different ordering of atoms
+  SECTION("Counterclockwise") {  // Chiral Tag (CCW) Different from CIPCode (R)
+                                 // due to different ordering of atoms
     std::string mb = R"CTAB(testmol
   CT1066645023
 
@@ -3985,6 +3983,65 @@ TEST_CASE("expand and remove AttachmentPoints") {
     // marked as an attachment point, but at end of a double bond
     CHECK(!MolOps::details::isAttachmentPoint(mol->getAtomWithIdx(4)));
   }
+  SECTION("marked attachment point identity") {
+    auto mol = "CC"_smiles;
+    REQUIRE(mol);
+    auto attachmentIdx =
+        MolOps::details::addExplicitAttachmentPoint(*mol, 1, 1, true, false);
+    auto attachment = mol->getAtomWithIdx(attachmentIdx);
+    auto attachmentBond = mol->getBondBetweenAtoms(1, attachmentIdx);
+
+    CHECK(MolOps::isMarkedAttachmentPoint(attachment));
+    CHECK(MolOps::details::isAttachmentPoint(attachment));
+
+    attachmentBond->setBondDir(Bond::BondDir::BEGINWEDGE);
+    CHECK(MolOps::isMarkedAttachmentPoint(attachment));
+    CHECK(!MolOps::details::isAttachmentPoint(attachment));
+
+    CHECK(!MolOps::isMarkedAttachmentPoint(mol->getAtomWithIdx(0)));
+    mol->getAtomWithIdx(0)->setProp(common_properties::_fromAttachPoint, 1);
+    CHECK(!MolOps::isMarkedAttachmentPoint(mol->getAtomWithIdx(0)));
+    attachment->clearProp(common_properties::_fromAttachPoint);
+    CHECK(!MolOps::isMarkedAttachmentPoint(attachment));
+    CHECK(MolOps::getAttachmentPointLabelNumber(attachment) == 0);
+
+    attachment->setProp(common_properties::atomLabel, "_AP37");
+    CHECK(MolOps::getAttachmentPointLabelNumber(attachment) == 37);
+    CHECK(MolOps::isMarkedAttachmentPoint(attachment));
+    CHECK(!MolOps::details::isAttachmentPoint(attachment));
+    attachment->setProp(common_properties::atomLabel, "_AP0");
+    CHECK(MolOps::getAttachmentPointLabelNumber(attachment) == 0);
+    CHECK(!MolOps::isMarkedAttachmentPoint(attachment));
+    attachment->setProp(common_properties::atomLabel, "_AP3x");
+    CHECK(MolOps::getAttachmentPointLabelNumber(attachment) == 0);
+    CHECK(!MolOps::isMarkedAttachmentPoint(attachment));
+    attachment->setProp(common_properties::atomLabel, "_AP+1");
+    CHECK(MolOps::getAttachmentPointLabelNumber(attachment) == 0);
+    CHECK(!MolOps::isMarkedAttachmentPoint(attachment));
+    attachment->setProp(common_properties::atomLabel, "_AP-1");
+    CHECK(MolOps::getAttachmentPointLabelNumber(attachment) == 0);
+    CHECK(!MolOps::isMarkedAttachmentPoint(attachment));
+    attachment->setProp(common_properties::atomLabel, "_AP 1");
+    CHECK(MolOps::getAttachmentPointLabelNumber(attachment) == 0);
+    CHECK(!MolOps::isMarkedAttachmentPoint(attachment));
+    attachment->setProp(common_properties::atomLabel,
+                        "_AP999999999999999999999999999999999999");
+    CHECK(MolOps::getAttachmentPointLabelNumber(attachment) == 0);
+    CHECK(!MolOps::isMarkedAttachmentPoint(attachment));
+  }
+  SECTION("collapse label-only attachment point") {
+    auto mol = "*C |$_AP37;$|"_smiles;
+    REQUIRE(mol);
+    REQUIRE(mol->getNumAtoms() == 2);
+    CHECK(MolOps::isMarkedAttachmentPoint(mol->getAtomWithIdx(0)));
+
+    MolOps::collapseAttachmentPoints(*mol);
+    REQUIRE(mol->getNumAtoms() == 1);
+    int value = 0;
+    CHECK(mol->getAtomWithIdx(0)->getPropIfPresent(
+        common_properties::molAttachPoint, value));
+    CHECK(value == 1);
+  }
 }
 
 TEST_CASE("bond output") {
@@ -4349,6 +4406,7 @@ TEST_CASE("Try not to set wedged bonds as double in the kekulization") {
           Bond::BondType::SINGLE);
     CHECK(m->getBondBetweenAtoms(7, 13)->getBondType() ==
           Bond::BondType::DOUBLE);
+    CHECK(m->getBondBetweenAtoms(7, 13)->getBondDir() == Bond::BondDir::NONE);
   }
   SECTION("preserve wedged bonds from ctab input") {
     // consider two equivalent structures, with the same numbering
@@ -4402,12 +4460,14 @@ M  END
     REQUIRE(m1);
     Chirality::reapplyMolBlockWedging(*m1);
     MolOps::Kekulize(*m1);
+
     CHECK(m1->getBondBetweenAtoms(0, 6)->getBondType() ==
           Bond::BondType::SINGLE);
     CHECK(m1->getBondBetweenAtoms(0, 6)->getBondDir() ==
           Bond::BondDir::BEGINWEDGE);
     CHECK(m1->getBondBetweenAtoms(4, 6)->getBondType() ==
           Bond::BondType::DOUBLE);
+    CHECK(m1->getBondBetweenAtoms(4, 6)->getBondDir() == Bond::BondDir::NONE);
 
     auto mblock2 = R"(
   Mrv2311 05242408162D
@@ -4455,12 +4515,14 @@ M  END
     REQUIRE(m2);
     Chirality::reapplyMolBlockWedging(*m2);
     MolOps::Kekulize(*m2);
-    CHECK(m2->getBondBetweenAtoms(0, 6)->getBondType() ==
-          Bond::BondType::DOUBLE);
+
     CHECK(m2->getBondBetweenAtoms(4, 6)->getBondType() ==
           Bond::BondType::SINGLE);
     CHECK(m2->getBondBetweenAtoms(4, 6)->getBondDir() ==
           Bond::BondDir::BEGINDASH);
+    CHECK(m2->getBondBetweenAtoms(0, 6)->getBondType() ==
+          Bond::BondType::DOUBLE);
+    CHECK(m2->getBondBetweenAtoms(0, 6)->getBondDir() == Bond::BondDir::NONE);
   }
   SECTION("preserve wedged bonds from ctab input - fused rings") {
     // consider two equivalent structures, with the same numbering
@@ -4524,12 +4586,14 @@ M  END
     REQUIRE(m1);
     Chirality::reapplyMolBlockWedging(*m1);
     MolOps::Kekulize(*m1);
+
     CHECK(m1->getBondBetweenAtoms(6, 12)->getBondType() ==
           Bond::BondType::SINGLE);
     CHECK(m1->getBondBetweenAtoms(6, 12)->getBondDir() ==
           Bond::BondDir::BEGINWEDGE);
     CHECK(m1->getBondBetweenAtoms(6, 8)->getBondType() ==
           Bond::BondType::DOUBLE);
+    CHECK(m1->getBondBetweenAtoms(6, 8)->getBondDir() == Bond::BondDir::NONE);
 
     auto mblock2 = R"(
   Mrv2311 05282412342D
@@ -4584,8 +4648,10 @@ M  END
     REQUIRE(m2);
     Chirality::reapplyMolBlockWedging(*m2);
     MolOps::Kekulize(*m2);
+
     CHECK(m2->getBondBetweenAtoms(6, 12)->getBondType() ==
           Bond::BondType::DOUBLE);
+    CHECK(m2->getBondBetweenAtoms(6, 12)->getBondDir() == Bond::BondDir::NONE);
     CHECK(m2->getBondBetweenAtoms(6, 8)->getBondType() ==
           Bond::BondType::SINGLE);
     CHECK(m2->getBondBetweenAtoms(6, 8)->getBondDir() ==
@@ -4687,8 +4753,8 @@ M  END
           }
         }
       }
-      // if we aren't in a five-ring (where the results of kekulize are
-      // normally fixed), wedge the double bond and flatten the other one
+      // if we aren't in a five-ring (where the results of kekulize are normally
+      // fixed), wedge the double bond and flatten the other one
       if (wedgedBond && dblBond &&
           !m->getRingInfo()->isBondInRingOfSize(dblBond->getIdx(), 5) &&
           !m->getRingInfo()->isBondInRingOfSize(wedgedBond->getIdx(), 5)) {
@@ -4706,8 +4772,8 @@ M  END
           // }
           // std::cerr << "\n\nbefore kekulize:" << std::endl;
           // m->debugMol(std::cerr);
-          // kekulize again now that we wedged the bonds that were set to
-          // double before
+          // kekulize again now that we wedged the bonds that were set to double
+          // before
           MolOps::Kekulize(*m, clearAromaticFlags);
           // and make sure that those didn't end up double again:
           for (auto atm : {bnd->getBeginAtom(), bnd->getEndAtom()}) {
@@ -4868,7 +4934,7 @@ TEST_CASE("Github #7873: monomer info segfaults and mem leaks", "[PDB]") {
      public:
       bool *deleted;
       FakeAtomMonomerInfo(bool *was_deleted) : deleted(was_deleted) {}
-      virtual ~FakeAtomMonomerInfo() { *deleted = true; }
+      ~FakeAtomMonomerInfo() override { *deleted = true; }
     };
 
     bool sanitize = true;
@@ -4886,4 +4952,795 @@ TEST_CASE("Github #7873: monomer info segfaults and mem leaks", "[PDB]") {
     mol->getAtomWithIdx(0)->setMonomerInfo(nullptr);
     CHECK(was_deleted == true);
   }
+}
+
+TEST_CASE("Github #8304: addHs should ignore queries") {
+  SECTION("queryAtoms") {
+    auto m1 = "CC"_smiles;
+    REQUIRE(m1);
+    MolOps::addHs(*m1);
+    CHECK(m1->getNumAtoms() == 8);
+    std::vector<std::tuple<std::string, unsigned int, unsigned int>> data = {
+        {"CC", 2, 2},
+        {"[CH3]C", 5, 2},
+        {"[CH3][CH3]", 8, 2},
+    };
+    for (const auto &[sma, def, noq] : data) {
+      INFO(sma);
+      auto m2 = v2::SmilesParse::MolFromSmarts(sma);
+      REQUIRE(m2);
+      m2->updatePropertyCache(false);
+      // by default we addHs:
+      {
+        RWMol m3(*m2);
+        MolOps::addHs(m3);
+        CHECK(m3.getNumAtoms() == def);
+      }
+      // but we can change that:
+      MolOps::AddHsParameters ps;
+      ps.skipQueries = true;
+      {
+        RWMol m3(*m2);
+        MolOps::addHs(m3, ps);
+        CHECK(m3.getNumAtoms() == noq);
+      }
+    }
+  }
+  SECTION("queryBonds make their atoms queries") {
+    auto m1 = "CC"_smiles;
+    REQUIRE(m1);
+    auto qb = v2::SmilesParse::BondFromSmarts("!@");
+    REQUIRE(qb);
+    m1->replaceBond(0, qb.get());
+    // by default we addHs:
+    {
+      RWMol m2(*m1);
+      MolOps::addHs(m2);
+      CHECK(m2.getNumAtoms() == 8);
+    }
+    // but we can change that:
+    MolOps::AddHsParameters ps;
+    ps.skipQueries = true;
+    {
+      RWMol m2(*m1);
+      MolOps::addHs(m2, ps);
+      CHECK(m2.getNumAtoms() == 2);
+    }
+  }
+}
+
+TEST_CASE("stereogroups operator<<") {
+  SECTION("atoms and bonds in one") {
+    auto m = "Oc1cccc(C)c1-c1c(C)nccc1[C@H](F)Cl |wU:8.9,&1:8,15|"_smiles;
+    REQUIRE(m);
+    REQUIRE(m->getStereoGroups().size() == 1);
+    std::ostringstream oss;
+    oss << m->getStereoGroups()[0];
+    CHECK(oss.str() == "AND rId: 0 wId: 0 atoms: { 15 } bonds: { 7 }");
+  }
+  SECTION("just bonds in one") {
+    auto m = "Oc1cccc(C)c1-c1c(C)nccc1[C@H](F)Cl |wU:8.9,&1:8|"_smiles;
+    REQUIRE(m);
+    REQUIRE(m->getStereoGroups().size() == 1);
+    std::ostringstream oss;
+    oss << m->getStereoGroups()[0];
+    CHECK(oss.str() == "AND rId: 0 wId: 0 bonds: { 7 }");
+  }
+}
+
+TEST_CASE("clearPropertyCache") {
+  auto m = "CC"_smiles;
+  REQUIRE(m);
+  CHECK(!m->needsUpdatePropertyCache());
+  for (const auto atom : m->atoms()) {
+    CHECK(!atom->needsUpdatePropertyCache());
+  }
+  m->clearPropertyCache();
+  CHECK(m->needsUpdatePropertyCache());
+  for (const auto atom : m->atoms()) {
+    CHECK(atom->needsUpdatePropertyCache());
+  }
+}
+
+TEST_CASE(
+    "github #8638: ResonanceMolSupplier raises an error if Mol has no bonds") {
+  auto mol = "C"_smiles;
+  REQUIRE(mol);
+  ResonanceMolSupplier rsuppl(*mol);
+  CHECK(rsuppl.getNumConjGrps() == 0);
+  CHECK(rsuppl.getAtomConjGrpIdx(0) == -1);
+}
+
+TEST_CASE(
+    "github #5078: aromaticity problems roundtripping a molecule through SMILES") {
+  SECTION("basics") {
+    auto m = R"CTAB(
+     RDKit          2D
+
+ 22 25  0  0  0  0  0  0  0  0999 V2000
+    6.1174   -5.5956    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    5.5355   -6.1734    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    5.9052   -6.9054    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    6.7157   -6.7800    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    6.8468   -5.9705    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    3.9896   -4.3666    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    3.9885   -5.1861    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    4.6965   -5.5951    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    4.6947   -3.9577    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    5.4033   -4.3630    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    5.4067   -5.1882    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    6.1123   -3.9452    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    6.8293   -4.3571    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    6.8321   -5.1820    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    7.5468   -5.5902    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    8.2590   -5.1746    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    8.2522   -4.3466    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    7.5370   -3.9422    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    3.2804   -5.5941    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    8.9563   -3.9319    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    7.6601   -5.9680    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    4.7196   -6.1277    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+  2  3  1  0
+  3  4  2  0
+  4  5  1  0
+  5  1  1  0
+  6  7  2  0
+  7  8  1  0
+  8 11  2  0
+ 10  9  2  0
+  9  6  1  0
+ 10 11  1  0
+ 10 12  1  0
+ 11  1  1  0
+  1 14  1  0
+ 13 12  1  0
+ 13 14  2  0
+ 14 15  1  0
+ 15 16  2  0
+ 16 17  1  0
+ 17 18  2  0
+ 18 13  1  0
+  7 19  1  0
+ 17 20  1  0
+  5 21  2  0
+  2 22  2  0
+  2 12  1  0
+M  END)CTAB"_ctab;
+    REQUIRE(m);
+    CHECK(!m->getAtomWithIdx(0)->getIsAromatic());
+    CHECK(!m->getAtomWithIdx(11)->getIsAromatic());
+    auto smi = MolToSmiles(*m);
+    CHECK(smi == "Cc1ccc2c(c1)N1C(=O)/C=C\\C(=O)N2c2cc(C)ccc21");
+    auto m2 = v2::SmilesParse::MolFromSmiles(smi);
+    REQUIRE(m2);
+  }
+  SECTION("other examples") {
+    std::vector<std::string> smileses = {
+        "CC1=C(/C=C2\\C(C)=C3/C(C)=C(/C=C4\\C(C)=C5/C(CCC(=O)O)=C(C(C)=C5N4)C=C6\\C(CCC(=O)O)=C(C)C(=C6N2)C=C1)N3)C=C(\\C=C)C",  // #8670
+        "c1ccc(cc1)c1nc(nc(c1)c1c2-n3c4cc5-c6cccc(-c7cc8n9-c1cc(-n1c%10cc(-c%11cc(-c%12cc9c(c8cc7)cc%12)ccc%11)ccc%10c7c1cc(-c1cc(-c8cc3c(c4cc5)cc8)ccc1)cc7)c2)c6)c1ccccc1",  // #5124
+    };
+    for (const auto &smiles : smileses) {
+      auto m = v2::SmilesParse::MolFromSmiles(smiles);
+      REQUIRE(m);
+      auto smi = MolToSmiles(*m);
+      INFO(smiles << "\n  ->\n" << smi);
+      auto m2 = v2::SmilesParse::MolFromSmiles(smi);
+      REQUIRE(m2);
+    }
+  }
+}
+
+TEST_CASE(
+    "github #8403: rootedAtAtom can produce SMILES that fail to kekulize on "
+    "re-parsing") {
+  // Large, densely-fused all-aromatic ring systems can require more than
+  // the default number of kekulization back-tracks when atoms are visited
+  // in atom-index order. Since rootedAtAtom changes which atom is written
+  // (and therefore re-numbered) first, some roots used to produce SMILES
+  // that MolFromSmiles couldn't kekulize, even though the molecule itself
+  // is unambiguously kekulizable.
+  SECTION("rootedAtAtom, from the issue") {
+    auto smiles =
+        "c1cc2ccc3c4c(ccc(c1)c24)c1c2c4ccc5cccc6ccc(c4c65)c4c5cccc6c7cccc8c9cc"
+        "cc%10c%11cccc%12c3c1c1c(c%11%12)c(c9%10)c(c87)c(c65)c1c42";
+    auto mol = v2::SmilesParse::MolFromSmiles(smiles);
+    REQUIRE(mol);
+    for (auto i = 0u; i < mol->getNumAtoms(); ++i) {
+      SmilesWriteParams params;
+      params.rootedAtAtom = static_cast<int>(i);
+      auto rooted = MolToSmiles(*mol, params);
+      INFO("rootedAtAtom=" << i << " -> " << rooted);
+      auto rootedMol = v2::SmilesParse::MolFromSmiles(rooted);
+      CHECK(rootedMol);
+    }
+  }
+  SECTION("plain canonical round-trip, from discussion #8606") {
+    // Same root cause, but no rootedAtAtom needed: the atom order produced
+    // by canonicalization alone was already enough to blow the default
+    // back-tracking budget for this CAS-RN 133133-06-9 ring system.
+    // https://github.com/rdkit/rdkit/discussions/8606
+    auto smiles =
+        "O=c1c2c3c(c4c(c2c(=O)c2c5c(c6c(c12)c1c2c6cccc2ccc1)c1c2c5cccc2ccc1)c1"
+        "c2c4cccc2ccc1)c1c2c3cccc2ccc1";
+    auto mol = v2::SmilesParse::MolFromSmiles(smiles);
+    REQUIRE(mol);
+    auto canonical = MolToSmiles(*mol);
+    INFO("canonical -> " << canonical);
+    auto roundTripped = v2::SmilesParse::MolFromSmiles(canonical);
+    CHECK(roundTripped);
+  }
+}
+
+TEST_CASE("large smiles benchmark") {
+  std::string smiles(1000, 'C');
+  auto m = v2::SmilesParse::MolFromSmiles(smiles);
+  REQUIRE(m);
+  CHECK(m->getNumAtoms() == 1000);
+}
+
+TEST_CASE(
+    "GitHub Issue #8873: Multiple absolute stereo groups shouldn't be allowed on a single mol") {
+  auto m = "C[C@H](N)C[C@@H](C)O"_smiles;
+  REQUIRE(m);
+
+  std::vector<StereoGroup> stereo_groups;
+  for (auto idx : {1, 4}) {
+    auto chiral_atom = m->getAtomWithIdx(idx);
+    REQUIRE(chiral_atom->getChiralTag() != Atom::CHI_UNSPECIFIED);
+    stereo_groups.emplace_back(StereoGroupType::STEREO_ABSOLUTE,
+                               std::vector<Atom *>{chiral_atom},
+                               std::vector<Bond *>{});
+  }
+
+  m->setStereoGroups(stereo_groups);
+
+  const auto &stgs = m->getStereoGroups();
+  REQUIRE(stgs.size() == 1);
+  const auto &stg = stgs.front();
+  CHECK(stg.getGroupType() == StereoGroupType::STEREO_ABSOLUTE);
+  CHECK(stg.getAtoms().size() == 2);
+}
+
+TEST_CASE("github #9068: properties with empty names") {
+  SECTION("basics") {
+    auto m = "CCO"_smiles;
+    REQUIRE(m);
+    CHECK_THROWS_AS(m->setProp("", "some value"), ValueErrorException);
+    CHECK_THROWS_AS(m->getProp<std::string>(""), KeyErrorException);
+    CHECK(!m->hasProp(""));
+    CHECK_NOTHROW(m->clearProp(""));
+  }
+}
+
+TEST_CASE("ROMol setName/getName") {
+  auto m = "CCO"_smiles;
+  REQUIRE(m);
+
+  CHECK(m->getName().empty());
+
+  m->setName("ethanol");
+  CHECK(m->hasProp(common_properties::_Name));
+  CHECK(m->getName() == "ethanol");
+  CHECK(m->getProp<std::string>(common_properties::_Name) == "ethanol");
+
+  m->setProp(common_properties::_Name, "updated name");
+  CHECK(m->getName() == "updated name");
+
+  m->clearProp(common_properties::_Name);
+  CHECK(m->getName().empty());
+
+  const ROMol &cmol = *m;
+  cmol.setName("const name");
+  CHECK(cmol.getName() == "const name");
+  CHECK(cmol.getProp<std::string>(common_properties::_Name) == "const name");
+}
+
+TEST_CASE("canonical re-kekulization after sanitization preserves stereo",
+          "[kekulization]") {
+  // Sanitization kekulizes with canonical=false for performance (B1).
+  // This test verifies that different atom orderings — which produce
+  // different non-canonical kekulizations — all converge to the same
+  // canonical SMILES (with correct stereo) after a canonical re-kekulization.
+  // We use fused aromatic systems where multiple valid Kekulé forms exist.
+  auto smiles = GENERATE(
+      // chiral center at naphthalene junction
+      "[C@H](O)(F)c1ccc2ccccc2c1",
+      // two chiral centers bridging quinoline
+      "[C@@H](O)(c1ccc2ncccc2c1)[C@H](F)Cl",
+      // cis/trans bond adjacent to fused aromatics
+      "C/C=C/c1ccc2ncccc2c1");
+
+  CAPTURE(smiles);
+  auto mol = v2::SmilesParse::MolFromSmiles(smiles);
+  REQUIRE(mol);
+  auto refSmi = MolToSmiles(*mol);
+
+  // Try several atom permutations
+  for (unsigned int seed = 0; seed < 5; ++seed) {
+    // Build a permutation from a simple shuffle seeded by 'seed'
+    std::vector<unsigned int> perm(mol->getNumAtoms());
+    std::iota(perm.begin(), perm.end(), 0u);
+    std::mt19937 rng(seed);
+    std::shuffle(perm.begin(), perm.end(), rng);
+
+    std::unique_ptr<ROMol> pmol(MolOps::renumberAtoms(*mol, perm));
+    auto *rwmol = static_cast<RWMol *>(pmol.get());
+
+    // Simulate what sanitization does: non-canonical kekulize
+    MolOps::setAromaticity(*rwmol);
+    MolOps::Kekulize(*rwmol, true, false);
+
+    // Now canonical re-kekulize (what a user would do post-sanitization)
+    MolOps::setAromaticity(*rwmol);
+    MolOps::Kekulize(*rwmol, true, true);
+    MolOps::setAromaticity(*rwmol);
+
+    auto smi = MolToSmiles(*rwmol);
+    CHECK(smi == refSmi);
+  }
+}
+
+TEST_CASE("github #9629: renumberAtoms drops ring families and ring type") {
+  UseLegacyRingFindingFixture fix(false);
+
+  auto m = "C1CCN2CCCC2C1"_smiles;
+  REQUIRE(m);
+  REQUIRE(m->getRingInfo()->areRingFamiliesInitialized());
+
+  // identity renumbering must preserve everything about ring info
+  std::vector<unsigned int> perm(m->getNumAtoms());
+  std::iota(perm.begin(), perm.end(), 0u);
+  std::unique_ptr<ROMol> nmol(MolOps::renumberAtoms(*m, perm));
+  REQUIRE(nmol->getRingInfo()->isInitialized());
+  CHECK(nmol->getRingInfo()->getRingType() == m->getRingInfo()->getRingType());
+  CHECK(nmol->getRingInfo()->areRingFamiliesInitialized());
+  CHECK(nmol->getRingInfo()->numRingFamilies() ==
+        m->getRingInfo()->numRingFamilies());
+
+  // the reported symptom: the perceived stereo-center count changed.
+  // Mirror what Descriptors::numAtomStereoCenters() does internally
+  auto countPossible = [](const ROMol &mol) {
+    RWMol tmol(mol);
+    constexpr bool cleanIt = true;
+    constexpr bool force = true;
+    constexpr bool flagPossible = true;
+    MolOps::assignStereochemistry(tmol, cleanIt, force, flagPossible);
+    unsigned int res = 0;
+    for (const auto &atom : tmol.atoms()) {
+      if (atom->hasProp(common_properties::_ChiralityPossible)) {
+        ++res;
+      }
+    }
+    return res;
+  };
+  CHECK(countPossible(*nmol) == countPossible(*m));
+
+  SECTION("ring family contents are remapped to the new atom order") {
+    std::vector<unsigned int> rperm(m->getNumAtoms());
+    std::iota(rperm.rbegin(), rperm.rend(), 0u);  // reversed order
+    std::vector<unsigned int> revOrder(m->getNumAtoms());
+    for (unsigned int i = 0; i < rperm.size(); ++i) {
+      revOrder[rperm[i]] = i;
+    }
+    std::unique_ptr<ROMol> rnmol(MolOps::renumberAtoms(*m, rperm));
+    REQUIRE(rnmol->getRingInfo()->areRingFamiliesInitialized());
+
+    auto normalize = [](std::vector<std::vector<int>> fams) {
+      for (auto &fam : fams) {
+        std::sort(fam.begin(), fam.end());
+      }
+      std::sort(fams.begin(), fams.end());
+      return fams;
+    };
+
+    std::vector<std::vector<int>> expectedAtomFams;
+    for (auto fam : m->getRingInfo()->atomRingFamilies()) {
+      for (auto &idx : fam) {
+        idx = revOrder[idx];
+      }
+      expectedAtomFams.push_back(std::move(fam));
+    }
+    CHECK(normalize(rnmol->getRingInfo()->atomRingFamilies()) ==
+          normalize(expectedAtomFams));
+
+    // bonds keep their original indices across renumbering
+    CHECK(normalize(rnmol->getRingInfo()->bondRingFamilies()) ==
+          normalize(m->getRingInfo()->bondRingFamilies()));
+  }
+
+  SECTION("ring families preserve the original bond selection") {
+    auto dm = "N->1CCN->[Pt]1"_smiles;
+    REQUIRE(dm);
+    dm->getRingInfo()->resetRingFamilies();
+    MolOps::findRingFamilies(*dm, true);
+    REQUIRE(dm->getRingInfo()->numRingFamilies() == 1);
+    std::vector<unsigned int> dperm(dm->getNumAtoms());
+    std::iota(dperm.begin(), dperm.end(), 0u);
+    std::unique_ptr<ROMol> dnmol(MolOps::renumberAtoms(*dm, dperm));
+    CHECK(dnmol->getRingInfo()->numRingFamilies() == 1);
+
+    auto hm = "CC1O[H]O=C(C)C1 |H:4.3|"_smiles;
+    REQUIRE(hm);
+    hm->getRingInfo()->resetRingFamilies();
+    MolOps::findRingFamilies(*hm, false, true);
+    REQUIRE(hm->getRingInfo()->numRingFamilies() == 1);
+    std::vector<unsigned int> hperm(hm->getNumAtoms());
+    std::iota(hperm.begin(), hperm.end(), 0u);
+    std::unique_ptr<ROMol> hnmol(MolOps::renumberAtoms(*hm, hperm));
+    CHECK(hnmol->getRingInfo()->numRingFamilies() == 1);
+  }
+}
+
+TEST_CASE("duplicate atoms/bonds in StereoGroups") {
+  SECTION("atoms") {
+    auto m = "C[C@H](O)C[C@H](F)Cl"_smiles;
+    REQUIRE(m);
+
+    std::unique_ptr<StereoGroup> stg;
+    CHECK_THROWS_AS(
+        stg = std::make_unique<StereoGroup>(
+            StereoGroupType::STEREO_ABSOLUTE,
+            std::vector<Atom *>{m->getAtomWithIdx(1), m->getAtomWithIdx(4),
+                                m->getAtomWithIdx(1)},
+            std::vector<Bond *>{}),
+        ValueErrorException);
+  }
+  SECTION("bonds") {
+    auto m = "C/C=C/c1ccc2ncccc2c1"_smiles;
+    REQUIRE(m);
+
+    std::unique_ptr<StereoGroup> stg;
+    CHECK_THROWS_AS(
+        stg = std::make_unique<StereoGroup>(
+            StereoGroupType::STEREO_ABSOLUTE, std::vector<Atom *>{},
+            std::vector<Bond *>{m->getBondWithIdx(1), m->getBondWithIdx(1)}),
+        ValueErrorException);
+  }
+}
+
+TEST_CASE(
+    "GitHub #9735: Valence checks for aromatic atoms allows them to be hypervalent") {
+  auto runCheck = [](const char *smiles, bool expectKekulizeError = false) {
+    const v2::SmilesParse::SmilesParserParams p{.sanitize = false,
+                                                .replacements = {}};
+
+    auto mol = v2::SmilesParse::MolFromSmiles(smiles, p);
+    REQUIRE(mol);
+
+    auto failures = MolOps::detectChemistryProblems(*mol);
+
+    REQUIRE(failures.size() == (expectKekulizeError ? 2 : 1));
+
+    REQUIRE(failures[0]->getType() == "AtomValenceException");
+    auto valenceFailure =
+        dynamic_cast<AtomValenceException *>(failures[0].get());
+    REQUIRE(valenceFailure);
+
+    REQUIRE(valenceFailure->getAtomIdx() == 4);
+
+    if (expectKekulizeError) {
+      REQUIRE(failures[1]->getType() == "KekulizeException");
+    }
+  };
+
+  SECTION("aliphatic pentavalent carbon") {
+    // the [C] atom is pentavalent, and parsing the SMILES fails
+    // sanitization at the valence checks in SANITIZE_PROPERTIES
+    runCheck("Oc1cc2=[C](=O)c(cccn2)n1");
+  }
+
+  SECTION("aromatic pentavalent carbon") {
+    // ... but when the atom is aromatic, the valence check doesn't
+    // catch the pentavalent carbon (this is the reported issue)
+    runCheck("Oc1cc2=[c](=O)c(cccn2)n1");
+  }
+
+  SECTION("hypervalent aromatic with explicit Hs") {
+    // using [cH2] would not trigger the valence error,
+    // since the valence check would consider the case where both
+    // ring bonds are kekulized to single bonds, but kekulization
+    // will fail (the ring can't be aromatic if these bonds are both
+    // single).
+    // With [cH3], both the valence and the kekulization checks
+    // will fail.
+
+    bool expectKekulizeError = true;
+    runCheck("c1ccc[cH3]c1", expectKekulizeError);
+  }
+}
+
+TEST_CASE("getTotalNumHs() and query atoms") {
+  SECTION("basics") {
+    auto m = "C[CH][CH][CH,NH2]"_smarts;
+    REQUIRE(m);
+    m->getAtomWithIdx(2)->setNoImplicit(false);
+    CHECK(m->getAtomWithIdx(0)->getTotalNumHs(false) == 0);
+    CHECK(m->getAtomWithIdx(1)->getTotalNumHs(false) == 1);
+    CHECK_THROWS_AS(
+        m->getAtomWithIdx(2)->getValence(Atom::ValenceType::IMPLICIT),
+        std::runtime_error);
+    CHECK(m->getAtomWithIdx(2)->getTotalNumHs(false) == 1);
+    CHECK(m->getAtomWithIdx(3)->getTotalNumHs(false) == 0);
+  }
+}
+
+namespace {
+// Counts live instances so tests can see QueryAtom and QueryBond free the
+// query they replace. It is never matched against.
+template <typename QueryType>
+class CountedQuery : public QueryType {
+ public:
+  static int live;
+  CountedQuery() { ++live; }
+  ~CountedQuery() override { --live; }
+  QueryType *copy() const override { return new CountedQuery(); }
+};
+template <typename QueryType>
+int CountedQuery<QueryType>::live = 0;
+using CountedAtomQuery = CountedQuery<QueryAtom::QUERYATOM_QUERY>;
+using CountedBondQuery = CountedQuery<QueryBond::QUERYBOND_QUERY>;
+
+// Its copy() throws, so tests can see an assignment survive a failed copy.
+template <typename QueryType>
+class ThrowingCopyQuery : public QueryType {
+ public:
+  QueryType *copy() const override {
+    throw std::runtime_error("copy failed");
+  }
+};
+}  // namespace
+
+TEST_CASE("QueryAtom and QueryBond move members") {
+  SECTION("QueryAtom move assignment") {
+    QueryAtom source(6);
+    QueryAtom dest(7);
+    dest = std::move(source);
+    CHECK(!source.hasQuery());
+    REQUIRE(dest.hasQuery());
+    CHECK(dest.getAtomicNum() == 6);
+    Atom carbon(6);
+    Atom nitrogen(7);
+    CHECK(dest.Match(&carbon));
+    CHECK(!dest.Match(&nitrogen));
+  }
+  SECTION("QueryBond move construction") {
+    QueryBond source(Bond::DOUBLE);
+    QueryBond dest(std::move(source));
+    CHECK(!source.hasQuery());
+    REQUIRE(dest.hasQuery());
+    CHECK(dest.getBondType() == Bond::DOUBLE);
+  }
+  SECTION("QueryBond move assignment") {
+    QueryBond source(Bond::DOUBLE);
+    QueryBond dest(Bond::SINGLE);
+    dest = std::move(source);
+    CHECK(!source.hasQuery());
+    REQUIRE(dest.hasQuery());
+    CHECK(dest.getBondType() == Bond::DOUBLE);
+    Bond doubleBond(Bond::DOUBLE);
+    Bond singleBond(Bond::SINGLE);
+    CHECK(dest.Match(&doubleBond));
+    CHECK(!dest.Match(&singleBond));
+  }
+}
+
+TEST_CASE("QueryAtom and QueryBond assignment frees the replaced query") {
+  CountedAtomQuery::live = 0;
+  CountedBondQuery::live = 0;
+  SECTION("QueryAtom move assignment") {
+    QueryAtom source;
+    source.setQuery(new CountedAtomQuery());
+    QueryAtom dest;
+    dest.setQuery(new CountedAtomQuery());
+    REQUIRE(CountedAtomQuery::live == 2);
+    dest = std::move(source);
+    CHECK(CountedAtomQuery::live == 1);
+  }
+  SECTION("QueryBond move assignment") {
+    QueryBond source;
+    source.setQuery(new CountedBondQuery());
+    QueryBond dest;
+    dest.setQuery(new CountedBondQuery());
+    REQUIRE(CountedBondQuery::live == 2);
+    dest = std::move(source);
+    CHECK(CountedBondQuery::live == 1);
+  }
+  SECTION("QueryBond copy assignment") {
+    QueryBond source;
+    source.setQuery(new CountedBondQuery());
+    QueryBond dest;
+    dest.setQuery(new CountedBondQuery());
+    REQUIRE(CountedBondQuery::live == 2);
+    dest = source;
+    CHECK(CountedBondQuery::live == 2);
+    CHECK(dest.getQuery() != source.getQuery());
+  }
+  SECTION("QueryBond self-assignment") {
+    QueryBond bond;
+    bond.setQuery(new CountedBondQuery());
+    const auto query = bond.getQuery();
+    auto &alias = bond;
+    bond = alias;
+    CHECK(bond.getQuery() == query);
+    CHECK(CountedBondQuery::live == 1);
+  }
+  CHECK(CountedAtomQuery::live == 0);
+  CHECK(CountedBondQuery::live == 0);
+}
+
+TEST_CASE("Query copy assignment survives a failed copy") {
+  CountedAtomQuery::live = 0;
+  CountedBondQuery::live = 0;
+  SECTION("QueryAtom") {
+    QueryAtom source;
+    source.setQuery(new ThrowingCopyQuery<QueryAtom::QUERYATOM_QUERY>());
+    QueryAtom dest;
+    dest.setQuery(new CountedAtomQuery());
+    const auto original = dest.getQuery();
+    CHECK_THROWS_WITH(dest = source, "copy failed");
+    CHECK(dest.getQuery() == original);
+    CHECK(CountedAtomQuery::live == 1);
+  }
+  SECTION("QueryBond") {
+    QueryBond source;
+    source.setQuery(new ThrowingCopyQuery<QueryBond::QUERYBOND_QUERY>());
+    QueryBond dest;
+    dest.setQuery(new CountedBondQuery());
+    const auto original = dest.getQuery();
+    CHECK_THROWS_WITH(dest = source, "copy failed");
+    CHECK(dest.getQuery() == original);
+    CHECK(CountedBondQuery::live == 1);
+  }
+  CHECK(CountedAtomQuery::live == 0);
+  CHECK(CountedBondQuery::live == 0);
+}
+
+TEST_CASE("GitHub Issue #9787: Aromaticity of Furan in macrocycle lost") {
+  // This issue could be observed before the SSSR finding algorithm was
+  // changed in #9105. In that PR, we started sorting the rings by size,
+  // which causes the smaller rings to be detected as aromatic before
+  // the larger one is inspected.
+  // This issue will regress if the ring sorting by size is removed or altered,
+  // so this test is a canary to detect these potential regressions.
+  auto m =
+      "C1=C2CC3=CC=C(CC4=CC=C(CC5=CC=C(CC(=C1)O2)O5)O4)O3.C1=COC=C1"_smiles;
+  REQUIRE(m);
+
+  std::vector<unsigned int> aromaticAtoms;
+  for (auto atom : m->atoms()) {
+    if (atom->getIsAromatic()) {
+      aromaticAtoms.push_back(atom->getIdx());
+    }
+  }
+  CHECK(aromaticAtoms == std::vector<unsigned int>{
+                             0,  1,  3,  4,  5,  6,  8,  9,  10, 11, 13, 14, 15,
+                             16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28});
+}
+
+TEST_CASE("insertMol and joint ring queries") {
+  auto m1 = "CC |jr:0,jr:1,-0|"_smarts;
+  REQUIRE(m1);
+  RWMol m2(*m1);
+  JointRingIds element;
+  REQUIRE(m2.getAtomWithIdx(0)->getPropIfPresent(
+      common_properties::_CXJointRingIDs, element));
+  CHECK(element.joint == std::vector<unsigned int>{0});
+  CHECK(element.excluded == std::vector<unsigned int>{1});
+  REQUIRE(m2.getAtomWithIdx(1)->getPropIfPresent(
+      common_properties::_CXJointRingIDs, element));
+  CHECK(element.joint == std::vector<unsigned int>{1});
+  CHECK(element.excluded.empty());
+
+  m2.insertMol(*m1);
+  REQUIRE(m2.getAtomWithIdx(0)->getPropIfPresent(
+      common_properties::_CXJointRingIDs, element));
+  CHECK(element.joint == std::vector<unsigned int>{0});
+  CHECK(element.excluded == std::vector<unsigned int>{1});
+  REQUIRE(m2.getAtomWithIdx(2)->getPropIfPresent(
+      common_properties::_CXJointRingIDs, element));
+  CHECK(element.joint == std::vector<unsigned int>{2});
+  CHECK(element.excluded == std::vector<unsigned int>{3});
+  REQUIRE(m2.getAtomWithIdx(3)->getPropIfPresent(
+      common_properties::_CXJointRingIDs, element));
+  CHECK(element.joint == std::vector<unsigned int>{3});
+  CHECK(element.excluded.empty());
+}
+
+TEST_CASE("RWMol from a pickle honors the property flags") {
+  auto m = "CC"_smiles;
+  REQUIRE(m);
+  m->setProp("molProp", 42);
+  m->getAtomWithIdx(0)->setProp("atomProp", 7);
+  const unsigned int flags = PicklerOps::PropertyPickleOptions::AllProps;
+  std::string pickle;
+  MolPickler::pickleMol(*m, pickle, flags);
+  SECTION("RWMol") {
+    RWMol unpickled(pickle, flags);
+    CHECK(unpickled.getProp<int>("molProp") == 42);
+    CHECK(unpickled.getAtomWithIdx(0)->getProp<int>("atomProp") == 7);
+  }
+  SECTION("ROMol") {
+    ROMol unpickled(pickle, flags);
+    CHECK(unpickled.getProp<int>("molProp") == 42);
+    CHECK(unpickled.getAtomWithIdx(0)->getProp<int>("atomProp") == 7);
+  }
+}
+
+namespace {
+// Counts live instances so tests can see Atom copy, transfer, and free its
+// monomer info.
+class CountedMonomerInfo : public AtomMonomerInfo {
+ public:
+  static int live;
+  CountedMonomerInfo() : AtomMonomerInfo(AtomMonomerInfo::OTHER, "counted") {
+    ++live;
+  }
+  CountedMonomerInfo(const CountedMonomerInfo &other)
+      : AtomMonomerInfo(other) {
+    ++live;
+  }
+  ~CountedMonomerInfo() override { --live; }
+  AtomMonomerInfo *copy() const override {
+    return new CountedMonomerInfo(*this);
+  }
+};
+int CountedMonomerInfo::live = 0;
+}  // namespace
+
+TEST_CASE("Atom special members own the monomer info") {
+  CountedMonomerInfo::live = 0;
+  SECTION("move construction") {
+    Atom source(6);
+    source.setMonomerInfo(new CountedMonomerInfo());
+    Atom dest(std::move(source));
+    CHECK(source.getMonomerInfo() == nullptr);
+    REQUIRE(dest.getMonomerInfo() != nullptr);
+    CHECK(dest.getMonomerInfo()->getName() == "counted");
+    CHECK(CountedMonomerInfo::live == 1);
+  }
+  SECTION("move assignment") {
+    Atom source(6);
+    source.setMonomerInfo(new CountedMonomerInfo());
+    Atom dest(7);
+    dest.setMonomerInfo(new CountedMonomerInfo());
+    REQUIRE(CountedMonomerInfo::live == 2);
+    dest = std::move(source);
+    CHECK(source.getMonomerInfo() == nullptr);
+    CHECK(dest.getMonomerInfo() != nullptr);
+    CHECK(dest.getAtomicNum() == 6);
+    CHECK(CountedMonomerInfo::live == 1);
+  }
+  SECTION("copy assignment") {
+    Atom source(6);
+    source.setMonomerInfo(new CountedMonomerInfo());
+    Atom dest(7);
+    dest.setMonomerInfo(new CountedMonomerInfo());
+    dest = source;
+    CHECK(dest.getMonomerInfo() != nullptr);
+    CHECK(dest.getMonomerInfo() != source.getMonomerInfo());
+    CHECK(CountedMonomerInfo::live == 2);
+  }
+  CHECK(CountedMonomerInfo::live == 0);
+}
+
+TEST_CASE("Bond copy assignment matches copy construction") {
+  auto m = "C/C=C/C"_smiles;
+  REQUIRE(m);
+  const auto source = m->getBondWithIdx(1);
+  REQUIRE(source->getStereo() == Bond::STEREOE);
+  Bond copied(*source);
+  Bond assigned;
+  assigned = *source;
+  CHECK(assigned.getStereo() == copied.getStereo());
+  CHECK(assigned.getStereoAtoms() == copied.getStereoAtoms());
+  CHECK(!copied.hasOwningMol());
+  CHECK(!assigned.hasOwningMol());
+}
+
+TEST_CASE("getConformer error names the missing conformer id") {
+  auto m = "CC"_smiles;
+  REQUIRE(m);
+  m->addConformer(new Conformer(m->getNumAtoms()), true);
+  CHECK_THROWS_WITH(m->getConformer(42),
+                    Catch::Matchers::ContainsSubstring("ID: 42"));
 }

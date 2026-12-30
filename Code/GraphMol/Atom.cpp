@@ -39,17 +39,18 @@ bool isAromaticAtom(const Atom &atom) {
 }
 
 unsigned int getEffectiveAtomicNum(const Atom &atom, bool checkValue) {
+  const auto *periodicTable = PeriodicTable::getTable();
   auto effectiveAtomicNum = atom.getAtomicNum() - atom.getFormalCharge();
   if (checkValue &&
       (effectiveAtomicNum < 0 ||
        effectiveAtomicNum >
-           static_cast<int>(PeriodicTable::getTable()->getMaxAtomicNumber()))) {
+           static_cast<int>(periodicTable->getMaxAtomicNumber()))) {
     throw AtomValenceException("Effective atomic number out of range",
                                atom.getIdx());
   }
-  effectiveAtomicNum = std::clamp(
-      effectiveAtomicNum, 0,
-      static_cast<int>(PeriodicTable::getTable()->getMaxAtomicNumber()));
+  effectiveAtomicNum =
+      std::clamp(effectiveAtomicNum, 0,
+                 static_cast<int>(periodicTable->getMaxAtomicNumber()));
   return static_cast<unsigned int>(effectiveAtomicNum);
 }
 
@@ -211,11 +212,11 @@ void Atom::initFromOther(const Atom &other) {
   d_hybrid = other.d_hybrid;
   d_implicitValence = other.d_implicitValence;
   d_explicitValence = other.d_explicitValence;
-  if (other.dp_monomerInfo) {
-    dp_monomerInfo = other.dp_monomerInfo->copy();
-  } else {
-    dp_monomerInfo = nullptr;
-  }
+  dp_monomerInfo.reset(other.dp_monomerInfo ? other.dp_monomerInfo->copy()
+                                            : nullptr);
+  dp_macroAtomInfo =
+      other.dp_macroAtomInfo ? other.dp_macroAtomInfo->copy() : nullptr;
+  d_flags = other.d_flags;
 }
 
 Atom::Atom(const Atom &other) : RDProps() { initFromOther(other); }
@@ -227,6 +228,10 @@ Atom &Atom::operator=(const Atom &other) {
   initFromOther(other);
   return *this;
 }
+
+// Defined out of line because AtomMonomerInfo is incomplete in Atom.h.
+Atom::Atom(Atom &&other) noexcept = default;
+Atom &Atom::operator=(Atom &&other) noexcept = default;
 
 void Atom::initAtom() {
   df_isAromatic = false;
@@ -245,7 +250,7 @@ void Atom::initAtom() {
   d_explicitValence = -1;
 }
 
-Atom::~Atom() { delete dp_monomerInfo; }
+Atom::~Atom() = default;
 
 Atom *Atom::copy() const {
   auto *res = new Atom(*this);
@@ -283,7 +288,15 @@ unsigned int Atom::getTotalDegree() const {
 //   and include any of them that are Hs in the count here
 //
 unsigned int Atom::getTotalNumHs(bool includeNeighbors) const {
-  int res = getNumExplicitHs() + getNumImplicitHs();
+  int res = getNumExplicitHs();
+  // we add the implicit Hs if df_noImplicit isn't set and we either don't have
+  // a query or the implicit valence on the query has been calculated.
+  //
+  // The idea is that getTotalNumHs() should fail on a normal atom that hasn't
+  // had its implicit valence calculated yet, but pass for query atoms.
+  if (!df_noImplicit && (!hasQuery() || d_implicitValence > -1)) {
+    res += getNumImplicitHs();
+  }
   if (includeNeighbors && dp_mol) {
     auto nbrs = dp_mol->atomNeighbors(this);
     res += std::count_if(nbrs.begin(), nbrs.end(), [](const auto nbr) {
@@ -344,26 +357,31 @@ bool canBeHypervalent(const Atom &atom, unsigned int effectiveAtomicNum) {
 }
 
 int calculateExplicitValence(const Atom &atom, bool strict, bool checkIt) {
+  const auto *periodicTable = PeriodicTable::getTable();
   // FIX: contributions of bonds to valence are being done at best
   // approximately
-  double accum = 0;
-  for (const auto bnd : atom.getOwningMol().atomBonds(&atom)) {
-    accum += bnd->getValenceContrib(&atom);
-  }
-  accum += atom.getNumExplicitHs();
+  double accum = atom.getNumExplicitHs();
 
-  const auto &ovalens =
-      PeriodicTable::getTable()->getValenceList(atom.getAtomicNum());
+  // this only makes sense for aromatic atoms: we use it to calculate
+  // the minimum possible bond order for the atom, which is met when
+  // all incoming aromatic bonds are considered to have a bond order
+  // of 1.0 (i.e. when the mol is kekulized, they are kekulized to single bonds)
+  double minAccum = atom.getNumExplicitHs();
+  for (const auto bnd : atom.getOwningMol().atomBonds(&atom)) {
+    auto contrib = bnd->getValenceContrib(&atom);
+    accum += contrib;
+    minAccum += (bnd->getIsAromatic() ? 1.0 : contrib);
+  }
+
+  const auto &ovalens = periodicTable->getValenceList(atom.getAtomicNum());
   // if we start with an atom that doesn't have specified valences, we stick
   // with that. otherwise we will use the effective valence
   unsigned int effectiveAtomicNum = atom.getAtomicNum();
   if (ovalens.size() > 1 || ovalens[0] != -1) {
     effectiveAtomicNum = getEffectiveAtomicNum(atom, checkIt);
   }
-  unsigned int dv =
-      PeriodicTable::getTable()->getDefaultValence(effectiveAtomicNum);
-  const auto &valens =
-      PeriodicTable::getTable()->getValenceList(effectiveAtomicNum);
+  unsigned int dv = periodicTable->getDefaultValence(effectiveAtomicNum);
+  const auto &valens = periodicTable->getValenceList(effectiveAtomicNum);
   if (accum > dv && isAromaticAtom(atom)) {
     // this needs some explanation : if the atom is aromatic and
     // accum > dv we assume that no hydrogen can be added
@@ -386,13 +404,16 @@ int calculateExplicitValence(const Atom &atom, bool strict, bool checkIt) {
         pval = val;
       }
     }
+
+    // first, check that the minimum possible valence for the aromatic
+    // atom does not exceed the allowed valence for the element. Then,
     // if we're within 1.5 of the allowed valence, go ahead and take it.
     // this reflects things like the N in c1cccn1C, which starts with
     // accum of 4, but which can be kekulized to C1=CC=CN1C, where
     // the valence is 3 or the bridging N in c1ccn2cncc2c1, which starts
     // with a valence of 4.5, but can be happily kekulized down to a valence
     // of 3
-    if (accum - pval <= 1.5) {
+    if (minAccum - pval <= 0.1 && accum - pval <= 1.5) {
       accum = pval;
     }
   }
@@ -437,9 +458,8 @@ int calculateExplicitValence(const Atom &atom, bool strict, bool checkIt) {
         // raise an error
         std::ostringstream errout;
         errout << "Explicit valence for atom # " << atom.getIdx() << " "
-               << PeriodicTable::getTable()->getElementSymbol(
-                      atom.getAtomicNum())
-               << ", " << res << ", is greater than permitted";
+               << periodicTable->getElementSymbol(atom.getAtomicNum()) << ", "
+               << res << ", is greater than permitted";
         std::string msg = errout.str();
         BOOST_LOG(rdErrorLog) << msg << std::endl;
         throw AtomValenceException(msg, atom.getIdx());
@@ -458,6 +478,7 @@ int calculateImplicitValence(const Atom &atom, bool strict, bool checkIt) {
   if (atom.df_noImplicit) {
     return 0;
   }
+  const auto *periodicTable = PeriodicTable::getTable();
   auto explicitValence = atom.d_explicitValence;
   if (explicitValence == -1) {
     explicitValence = calculateExplicitValence(atom, strict, checkIt);
@@ -497,8 +518,7 @@ int calculateImplicitValence(const Atom &atom, bool strict, bool checkIt) {
   }
   int explicitPlusRadV = atom.d_explicitValence + atom.d_numRadicalElectrons;
 
-  const auto &ovalens =
-      PeriodicTable::getTable()->getValenceList(atom.d_atomicNum);
+  const auto &ovalens = periodicTable->getValenceList(atom.d_atomicNum);
   // if we start with an atom that doesn't have specified valences, we stick
   // with that. otherwise we will use the effective valence for the rest of
   // this.
@@ -517,7 +537,7 @@ int calculateImplicitValence(const Atom &atom, bool strict, bool checkIt) {
 
   // The d-block and f-block of the periodic table (i.e. transition metals,
   // lanthanoids and actinoids) have no default valence.
-  int dv = PeriodicTable::getTable()->getDefaultValence(effectiveAtomicNum);
+  int dv = periodicTable->getDefaultValence(effectiveAtomicNum);
   if (dv == -1) {
     return 0;
   }
@@ -541,8 +561,7 @@ int calculateImplicitValence(const Atom &atom, bool strict, bool checkIt) {
     effectiveAtomicNum = atomicNum;
     explicitPlusRadV -= atom.d_formalCharge;
   }
-  const auto &valens =
-      PeriodicTable::getTable()->getValenceList(effectiveAtomicNum);
+  const auto &valens = periodicTable->getValenceList(effectiveAtomicNum);
 
   int res = 0;
   // if we have an aromatic case treat it differently
@@ -631,8 +650,11 @@ int Atom::calcImplicitValence(bool strict) {
 }
 
 void Atom::setMonomerInfo(AtomMonomerInfo *info) {
-  delete dp_monomerInfo;
-  dp_monomerInfo = info;
+  dp_monomerInfo.reset(info);
+}
+
+void Atom::setMacroAtomInfo(MacroAtomInfo *info) {
+  dp_macroAtomInfo.reset(info);
 }
 
 void Atom::setIsotope(unsigned int what) { d_isotope = what; }
@@ -740,6 +762,11 @@ void Atom::updatePropertyCache(bool strict) {
 bool Atom::needsUpdatePropertyCache() const {
   return !(this->d_explicitValence >= 0 &&
            (this->df_noImplicit || this->d_implicitValence >= 0));
+}
+
+void Atom::clearPropertyCache() {
+  d_explicitValence = -1;
+  d_implicitValence = -1;
 }
 
 // returns the number of swaps required to convert the ordering

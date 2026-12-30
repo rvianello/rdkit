@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2001-2020 Greg Landrum and Rational Discovery LLC
+//  Copyright (C) 2001-2025 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -19,6 +19,7 @@
 #include <unordered_map>
 #include <cstdint>
 #include <string>
+#include <span>
 
 #include <boost/dynamic_bitset.hpp>
 #if BOOST_VERSION >= 107100
@@ -26,6 +27,7 @@
 #endif
 
 #include <GraphMol/StereoGroup.h>
+#include <GraphMol/JointRing.h>
 
 namespace RDKit {
 class ROMol;
@@ -62,7 +64,7 @@ struct RDKIT_SUBSTRUCTMATCH_EXPORT SubstructMatchParameters {
   std::vector<std::string> bondProperties;  //!< bond properties that must be
                                             //!< equivalent in order to match
   std::function<bool(const ROMol &mol,
-                     const std::vector<unsigned int> &match)>
+                     std::span<const unsigned int> match)>
       extraFinalCheck;  //!< a function to be called at the end to validate a
                         //!< match
   unsigned int maxRecursiveMatches =
@@ -71,6 +73,20 @@ struct RDKIT_SUBSTRUCTMATCH_EXPORT SubstructMatchParameters {
   bool specifiedStereoQueryMatchesUnspecified =
       false;  //!< If set, query atoms and bonds with specified stereochemistry
               //!< will match atoms and bonds with unspecified stereochemistry
+  bool aromaticMatchesSingleOrDouble = false;  //!< Aromatic bonds match single
+                                               //!< or double bonds
+  std::function<bool(const Atom &queryAtom, const Atom &molAtom)>
+      extraAtomCheck;  //!< a function to be called after other atom comparisons
+                       //!< have passed
+  bool extraAtomCheckOverridesDefaultCheck =
+      false;  //!< if set, only the extraAtomCheck will be used to determine
+              //!< whether or not atoms match
+  std::function<bool(const Bond &queryBond, const Bond &molBond)>
+      extraBondCheck;  //!< a function to be called after other bond comparisons
+                       //!< have passed
+  bool extraBondCheckOverridesDefaultCheck =
+      false;  //!< if set, only the extraBondCheck will be used to determine
+              //!< whether or not bonds match
   SubstructMatchParameters() {}
 };
 
@@ -89,6 +105,20 @@ RDKIT_SUBSTRUCTMATCH_EXPORT std::string substructMatchParamsToJSON(
 
 */
 RDKIT_SUBSTRUCTMATCH_EXPORT std::vector<MatchVectType> SubstructMatch(
+    const ROMol &mol, const ROMol &query,
+    const SubstructMatchParameters &params = SubstructMatchParameters());
+
+//! Count substructure matches for a query in a molecule without materializing
+//! the full match vectors.
+/*!
+  \param mol         The ROMol to be searched
+  \param query       The query ROMol
+  \param matchParams Parameters controlling the matching
+
+  \return The number of matches found (capped by params.maxMatches)
+
+*/
+RDKIT_SUBSTRUCTMATCH_EXPORT unsigned int SubstructMatchCount(
     const ROMol &mol, const ROMol &query,
     const SubstructMatchParameters &params = SubstructMatchParameters());
 
@@ -244,6 +274,9 @@ class RDKIT_SUBSTRUCTMATCH_EXPORT MolMatchFinalCheckFunctor {
   const ROMol &d_mol;
   const SubstructMatchParameters &d_params;
   std::unordered_map<unsigned int, StereoGroup const *> d_molStereoGroups;
+
+  std::vector<JointRingConstraint> d_jointRingAtoms;
+
 #ifdef RDK_INTERNAL_BITSET_HAS_HASH
   // Boost 1.71 added support for std::hash with dynamic_bitset.
   using HashedStorageType = boost::dynamic_bitset<>;
@@ -252,6 +285,22 @@ class RDKIT_SUBSTRUCTMATCH_EXPORT MolMatchFinalCheckFunctor {
   using HashedStorageType = std::string;
 #endif
   std::unordered_set<HashedStorageType> matchesSeen;
+
+  bool checkJointRings(
+      const std::span<const std::uint32_t> queryToMolAtomIndices);
+};
+
+struct RDKIT_SUBSTRUCTMATCH_EXPORT AtomCoordsMatchFunctor {
+  int d_refConfId = -1;
+  int d_queryConfId = -1;
+  double d_tol2 = 1e-8;  //< squared distance tolerance
+  AtomCoordsMatchFunctor(int refConfId = -1, int queryConfId = -1,
+                         double tol = 1e-4)
+      : d_refConfId(refConfId),
+        d_queryConfId(queryConfId),
+        d_tol2(tol * tol) {};
+
+  bool operator()(const Atom &queryAtom, const Atom &targetAtom) const;
 };
 
 }  // namespace RDKit

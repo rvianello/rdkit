@@ -38,8 +38,8 @@ Alternatively, you can also send Cookbook revisions and addition requests to the
 .. note::
 
    The Index ID# (e.g., **RDKitCB_##**) is simply a way to track Cookbook entries and image file names. 
-   New Cookbook additions are sequentially index numbered, regardless of where they are placed 
-   within the document. As such, for reference, the next Cookbook entry is **RDKitCB_41**.
+    New Cookbook additions are sequentially index numbered, regardless of where they are placed 
+    within the document. As such, for reference, the next Cookbook entry is **RDKitCB_43**.
 
 Drawing Molecules (Jupyter)
 *******************************
@@ -758,7 +758,7 @@ Count Ring Systems
 
 .. testoutput::
 
-   [{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12}, {14, 15, 16, 17, 18, 19}]
+   [{14, 15, 16, 17, 18, 19}, {1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12}]
 
 .. testcode::
 
@@ -796,7 +796,7 @@ Identify Aromatic Rings
 
 .. testoutput::
 
-   ((0, 5, 4, 3, 2, 1), (6, 7, 8, 9, 4, 5))
+   ((0, 1, 2, 3, 4, 5), (4, 5, 6, 7, 8, 9))
 
 .. testcode::
 
@@ -805,7 +805,7 @@ Identify Aromatic Rings
 
 .. testoutput::
 
-   ((9, 4, 3, 2, 1, 0), (6, 7, 8, 10, 4, 5))
+   ((0, 1, 2, 3, 4, 9), (4, 5, 6, 7, 8, 10))
 
 .. testcode::
 
@@ -949,7 +949,7 @@ Identifying Stereochemistry
 
    # Identifying Double Bond Stereochemistry
    IPythonConsole.molSize = 250,250
-   mol = Chem.MolFromSmiles("C\C=C(/F)\C(=C\F)\C=C")
+   mol = Chem.MolFromSmiles(r"C\C=C(/F)\C(=C\F)\C=C")
    mol
 
 .. image:: images/RDKitCB_30_im1.png
@@ -1385,6 +1385,38 @@ Macrocycles with SMARTS queries
    erythromycin
 
 .. image:: images/RDKitCB_13_im1.png
+
+
+Find Bonds Shared by Multiple Rings
+====================================
+
+| **Author:** Malte Korn
+| **Index ID#:** RDKitCB_41
+| **Summary:** Use the ``@{n}`` SMARTS extension to match bonds that belong to a specific number of rings.
+
+The ``@{n}`` bond SMARTS (RDKit extension) matches bonds that are part of exactly ``n`` SSSR rings.
+Variants ``@{n-m}``, ``@{n-}``, and ``@{-m}`` support range queries.
+This is useful for identifying ring-fusion bonds in polycyclic systems.
+
+.. testcode::
+
+   from rdkit import Chem
+   from rdkit.Chem.Draw import IPythonConsole
+   from rdkit.Chem import Draw
+   phen = Chem.MolFromSmiles("C1C=CC=C2C3C=CC=CC=3C=CC=12")
+   # Match bonds shared by exactly 2 rings (the two fusion bonds in phenanthrene)
+   pat = Chem.MolFromSmarts("*@{2}*")
+   print(phen.GetSubstructMatches(pat))
+
+.. testoutput::
+
+   ((4, 13), (5, 10))
+
+.. testcode::
+
+   phen
+
+.. image:: images/RDKitCB_41_im0.png
 
 
 Returning Substructure Matches as SMILES
@@ -1871,7 +1903,7 @@ Kekule SMILES
 
 .. testoutput::
 
-   CN1C=CC=C1NC1=NC=CC=C1
+   CN1C=CC=C1NC1=CC=CC=N1
 
 Isomeric SMILES without isotopes
 =================================
@@ -2153,7 +2185,7 @@ use GetTotalNumHs(); the total number of Hs for each atom is one:
     from rdkit import Chem
     pyrrole = Chem.MolFromSmiles('C1=CNC=C1')
     for atom in pyrrole.GetAtoms():
-       print(atom.GetSymbol(), atom.GetExplicitValence(), atom.GetTotalNumHs())
+       print(atom.GetSymbol(), atom.GetValence(Chem.ValenceType.EXPLICIT), atom.GetTotalNumHs())
 
 .. testoutput::
 
@@ -2176,7 +2208,7 @@ in the SMILES, it becomes an "explicit" hydrogen as far as atom.GetNumExplicitHs
 .. testcode::
 
    for atom in pyrrole.GetAtoms():
-       print(atom.GetSymbol(), atom.GetExplicitValence(), atom.GetNumImplicitHs(), atom.GetNumExplicitHs(), atom.GetTotalNumHs())
+       print(atom.GetSymbol(), atom.GetValence(Chem.ValenceType.EXPLICIT), atom.GetNumImplicitHs(), atom.GetNumExplicitHs(), atom.GetTotalNumHs())
 
 .. testoutput::
 
@@ -2189,7 +2221,7 @@ in the SMILES, it becomes an "explicit" hydrogen as far as atom.GetNumExplicitHs
 .. testcode::
    
     for atom in mol1.GetAtoms():
-       print(atom.GetSymbol(), atom.GetExplicitValence(), atom.GetNumImplicitHs(), atom.GetNumExplicitHs(), atom.GetTotalNumHs())
+       print(atom.GetSymbol(), atom.GetValence(Chem.ValenceType.EXPLICIT), atom.GetNumImplicitHs(), atom.GetNumExplicitHs(), atom.GetTotalNumHs())
 
 .. testoutput::
 
@@ -2202,7 +2234,7 @@ in the SMILES, it becomes an "explicit" hydrogen as far as atom.GetNumExplicitHs
 .. testcode::
     
     for atom in mol2.GetAtoms():
-       print(atom.GetSymbol(), atom.GetExplicitValence(), atom.GetNumImplicitHs(), atom.GetNumExplicitHs(), atom.GetTotalNumHs())
+       print(atom.GetSymbol(), atom.GetValence(Chem.ValenceType.EXPLICIT), atom.GetNumImplicitHs(), atom.GetNumExplicitHs(), atom.GetTotalNumHs())
 
 .. testoutput::
 
@@ -2285,7 +2317,7 @@ Organometallics with Dative Bonds
         for metal in metals:
             for nbr in metal.GetNeighbors():
                 if nbr.GetAtomicNum() in fromAtoms and \
-                   nbr.GetExplicitValence()>pt.GetDefaultValence(nbr.GetAtomicNum()) and \
+                   nbr.GetValence(Chem.ValenceType.EXPLICIT)>pt.GetDefaultValence(nbr.GetAtomicNum()) and \
                    rwmol.GetBondBetweenAtoms(nbr.GetIdx(),metal.GetIdx()).GetBondType() == Chem.BondType.SINGLE:
                     rwmol.RemoveBond(nbr.GetIdx(),metal.GetIdx())
                     rwmol.AddBond(nbr.GetIdx(),metal.GetIdx(),Chem.BondType.DATIVE)
@@ -2316,7 +2348,7 @@ Organometallics with Dative Bonds
 
 .. testoutput::
 
-   CN(C)(C)->[Pt]
+   C[N](C)(C)->[Pt]
 
 
 Enumerate SMILES
@@ -2551,10 +2583,83 @@ To use the EmbedParameter for conformer generation:
 .. testcode::
 
    params.useRandomCoords = True
-   # Note this is only an illustrative example, hydrogens are not added before conformer generation to keep the indices apparant 
+   # Note this is only an illustrative example, hydrogens are not added before conformer generation to keep the indices apparent 
    AllChem.EmbedMultipleConfs(mol, numConfs = 3 , params = params)
 
 Both of these setters can be used to help sampling all kinds of molecules as the users see fit. Nevertheless, to facilitate using them in conformer generation of macrocycles, we devised the python package github.com/rinikerlab/cpeptools to provide chemcially intuitive bound matrices and CPCIs for macrocycles. Example usage cases are shown in the README.
+
+Displaying Electrostatic Potential on a Molecular Surface in Jupyter Notebooks
+==============================================================================
+| **Author:** Greg Landrum
+| **Source:** Direct contribution to Cookbook
+| **Index ID#:** RDKitCB_42
+| **Summary:**  Generate and visualize ESP using DASH charges
+
+.. code::
+
+   from rdkit import Chem
+   from rdkit.Chem.Draw import IPythonConsole
+   from rdkit.Chem import rdMolDescriptors
+   from rdkit.Chem import rdElectrostaticPotential as rdESP
+   from rdkit.Chem import DASHTree
+
+   IPythonConsole.ipython_3d = True
+
+   import py3Dmol
+   import numpy as np
+   from matplotlib import colormaps
+   from matplotlib import colors
+
+   # construct a molecule with 3D coordinates from CXSMILES:
+   ps = Chem.SmilesParserParams()
+   ps.removeHs = False
+   m = Chem.MolFromSmiles(
+   '[H]OC(=O)C([H])([H])O[H] |(2.67562,0.0945669,0.0668144;1.77518,-0.386824,0.203563;0.574206,0.315402,0.213508;0.51071,1.5656,0.0584222;-0.661838,-0.514838,0.422958;-0.609933,-0.970434,1.45095;-0.655476,-1.34926,-0.305818;-1.81293,0.236602,0.422438;-1.79554,1.00919,-0.192264)|',
+   ps)
+
+   # get the points on the solvent-accessible surface of the molecule
+   # using the DCLV algorithm:
+   dclv = rdMolDescriptors.DoubleCubicLatticeVolume(m)
+   pts = dclv.GetSurfacePoints()
+
+   # the points come back in a dictionary keyed by atom indices, we need to 
+   # flatten it into a single list:
+   allPts = []
+   for v in pts.values():
+      allPts.extend(v)
+
+   # generate the partial charges using DASH 
+   dt = DASHTree.GetDASHTree()
+   chgs = DASHTree.GetPartialCharges(dt, m)
+
+   # now calculate the ESP
+   esp = rdESP.ComputeESP(m, chgs, allPts)
+
+   # Create a py3Dmol viewer and display the molecule:
+   v = py3Dmol.view(width=400, height=400)
+   v.removeAllModels()
+   IPythonConsole.addMolToView(m, v)
+
+   cm = colormaps['bwr']
+
+   # Normalize the ESP values to the range [0, 1] for colormap mapping
+   norm = colors.Normalize(vmin=min(esp), vmax=max(esp))
+   normed = norm(esp)
+
+   # draw a colored sphere for each point on the surface, colored by the ESP value
+   for (ap, val) in zip(allPts, normed):
+      # the colormap will show negative values as blue and positive values as red,
+      # we want to reverse that:
+      val = abs(val-1)
+      clr = colors.rgb2hex(cm(val))
+      v.addSphere({'center': {'x': ap.x, 'y': ap.y, 'z': ap.z}, 'radius': 0.1, 'color': clr})
+   v.show()
+
+Here's what the result looks like:
+
+.. image:: images/mol_with_esp.1.png
+
+
 
 .. rubric:: References
 
@@ -2582,7 +2687,7 @@ License
 
 .. image:: images/picture_5.png
 
-This document is copyright (C) 2007-2020 by Greg Landrum and Vincent Scalfani.
+This document is copyright (C) 2007-2026 by Greg Landrum and Vincent Scalfani.
 
 This work is licensed under the Creative Commons Attribution-ShareAlike 4.0 License.
 To view a copy of this license, visit http://creativecommons.org/licenses/by-sa/4.0/ 

@@ -34,17 +34,17 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 molSize = (450, 150)
-highlightSubstructs = True      # highlight substructure matches when drawing 2D structures
-kekulizeStructures = True       # try to kekulize structures before drawing
-highlightByReactant = False     # highlight reactions by reactant
-ipython_useSVG = False          # use the SVG renderer for 2D depictions (otherwise PNG is used)
-ipython_showProperties = True   # display molecule properties when rendering them in 2D
-ipython_maxProperties = 10      # maximum number of properties to display
-ipython_3d = False              # try to use 3D rendering for molecules with a 3D conformer
-molSize_3d = (400, 400)         # default size of 3D structures
-drawing_type_3d = 'stick'       # default drawing type for 3d structures
-bgcolor_3d = '0xeeeeee'         # default background color for 3d structures
-drawOptions = rdMolDraw2D.MolDrawOptions()   # drawing options for 2D structures
+highlightSubstructs = True  # highlight substructure matches when drawing 2D structures
+kekulizeStructures = True  # try to kekulize structures before drawing
+highlightByReactant = False  # highlight reactions by reactant
+ipython_useSVG = not hasattr(rdMolDraw2D, 'MolDraw2DCairo')  # use SVG if Cairo isn't available
+ipython_showProperties = True  # display molecule properties when rendering them in 2D
+ipython_maxProperties = 10  # maximum number of properties to display
+ipython_3d = False  # try to use 3D rendering for molecules with a 3D conformer
+molSize_3d = (400, 400)  # default size of 3D structures
+drawing_type_3d = 'stick'  # default drawing type for 3d structures
+bgcolor_3d = '0xeeeeee'  # default background color for 3d structures
+drawOptions = rdMolDraw2D.MolDrawOptions()  # drawing options for 2D structures
 InteractiveRenderer._defaultDrawOptions = drawOptions
 
 
@@ -67,13 +67,24 @@ Returns
 -------
 None'''
   if mol.GetNumAtoms() >= 999 or drawAs == 'cartoon':
+    # The PDB writer interprets a negative ID as a request for all conformers.
+    if confId < 0 and mol.GetNumConformers():
+      confId = mol.GetConformer().GetId()
     # py3DMol is happier with TER and MASTER records present
-    pdb = Chem.MolToPDBBlock(mol, flavor=0x20 | 0x10)
+    pdb = Chem.MolToPDBBlock(mol, confId=confId, flavor=0x20 | 0x10)
     view.addModel(pdb, 'pdb')
   else:
     # py3Dmol does not currently support v3k mol files, so
     # we can only provide those with "smaller" molecules
-    mb = Chem.MolToMolBlock(mol, confId=confId)
+    try:
+      mb = Chem.MolToMolBlock(mol, confId=confId)
+    except Chem.AtomKekulizeException:
+      # The bonding is likely to be wrong, but it would be good
+      # to see something.
+      p = Chem.rdmolfiles.MolWriterParams()
+      p.kekulize = False
+      mb = Chem.MolToMolBlock(mol, confId=confId, params=p)
+
     view.addModel(mb, 'sdf')
   if drawAs is None:
     drawAs = drawing_type_3d
@@ -119,8 +130,10 @@ the py3Dmol.view object containing the drawing'''
   view.zoomTo()
   return view.show()
 
+
 def drawMols3D(mols, view=None, confIds=None, drawAs=None, bgColor=None, size=None, removeHs=False,
-               colors=('cyanCarbon','redCarbon','blueCarbon','magentaCarbon','yellowCarbon','cornflowerblueCarbon')):
+               colors=('cyanCarbon', 'redCarbon', 'blueCarbon', 'magentaCarbon', 'yellowCarbon',
+                       'cornflowerblueCarbon')):
   ''' draws a list/tuple of molecules in 3D using py3Dmol
 
 Parameters
@@ -153,16 +166,23 @@ the py3Dmol.view object containing the drawing'''
     view = py3Dmol.view(width=size[0], height=size[1])
 
   if drawAs is None:
-    drawAs = ['stick']*len(mols)
+    drawAs = ['stick'] * len(mols)
+  elif isinstance(drawAs, str):
+    drawAs = [drawAs] * len(mols)
   if confIds is None:
     confIds = [-1] * len(mols)
 
-  for m,confId in zip(mols, confIds):
+  for i, (m, confId) in enumerate(zip(mols, confIds)):
     if removeHs:
       m = Chem.RemoveHs(m)
-    addMolToView(m, view, confId)
+    addMolToView(m, view, confId, drawAs[i])
   for i in range(len(mols)):
-    view.setStyle({'model': i,}, {drawAs[i]: {'colorscheme': colors[i % len(colors)]}})
+    style = {'colorscheme': colors[i % len(colors)]}
+    if drawAs[i] == "sphere":
+      style["radius"] = 0.5
+    view.setStyle({
+      'model': i,
+    }, {drawAs[i]: style})
 
   view.setBackgroundColor(bgColor)
   view.zoomTo()
@@ -189,6 +209,23 @@ def _wrapHTMLIntoTable(html):
     '</td></tr></tbody></table></div>')
 
 
+def _hasCairoRenderer():
+  return hasattr(rdMolDraw2D, 'MolDraw2DCairo')
+
+
+def _useSVG():
+  # Cairo-less builds must keep working even if a user sets ipython_useSVG=False.
+  return ipython_useSVG or not _hasCairoRenderer()
+
+
+def _getUseSVG(kwargs):
+  if 'useSVG' not in kwargs:
+    return _useSVG()
+  if not kwargs['useSVG'] and not _hasCairoRenderer():
+    return True
+  return kwargs['useSVG']
+
+
 def _toHTML(mol):
   useInteractiveRenderer = InteractiveRenderer.isEnabled(mol)
   if _canUse3D and ipython_3d and mol.GetNumConformers() and mol.GetConformer().Is3D():
@@ -197,7 +234,7 @@ def _toHTML(mol):
   if not ipython_showProperties or not props:
     if useInteractiveRenderer:
       return _wrapHTMLIntoTable(
-        InteractiveRenderer.generateHTMLBody(mol, molSize, useSVG=ipython_useSVG))
+        InteractiveRenderer.generateHTMLBody(mol, molSize, useSVG=_useSVG()))
     else:
       return _toSVG(mol)
   if mol.HasProp('_Name'):
@@ -208,9 +245,9 @@ def _toHTML(mol):
   res = []
 
   if useInteractiveRenderer:
-    content = InteractiveRenderer.generateHTMLBody(mol, molSize, legend=nm, useSVG=ipython_useSVG)
+    content = InteractiveRenderer.generateHTMLBody(mol, molSize, legend=nm, useSVG=_useSVG())
   else:
-    if not ipython_useSVG:
+    if not _useSVG():
       png = _toPNG(mol)
       png = base64.b64encode(png)
       content = f'<image src="data:image/png;base64,{png.decode()}">'
@@ -224,6 +261,7 @@ def _toHTML(mol):
         '<tr><td colspan="2" style="text-align: center">Property list truncated.<br />Increase IPythonConsole.ipython_maxProperties (or set it to -1) to see more properties.</td></tr>'
       )
       break
+    pn = html.escape(str(pn))
     pv = html.escape(str(pv))
     res.append(
       f'<tr><th style="text-align: right">{pn}</th><td style="text-align: left">{pv}</td></tr>')
@@ -234,9 +272,20 @@ def _toHTML(mol):
   return res
 
 
+def listToLists(lst):
+  if not lst or not isinstance(lst, (list, tuple)):
+    return []
+  if isinstance(lst[0], (list, tuple)):
+    return lst
+  return [lst]
+
+
 def _toPNG(mol):
   if hasattr(mol, '__sssAtoms'):
-    highlightAtoms = mol.__sssAtoms
+    highlightAtoms = listToLists(mol.__sssAtoms)
+    return Draw.DrawMolWithMatches(mol, highlightAtoms, molSize=molSize,
+                                   qry=getattr(mol, '__sssQry', None), label='',
+                                   options=drawOptions, doPNG=True, kekulize=kekulizeStructures)
   else:
     highlightAtoms = []
   kekulize = kekulizeStructures
@@ -244,11 +293,20 @@ def _toPNG(mol):
                         drawOptions=drawOptions)
 
 
+def _toPNGRepr(mol):
+  if _useSVG():
+    return None
+  return _toPNG(mol)
+
+
 def _toSVG(mol):
-  if not ipython_useSVG:
+  if not _useSVG():
     return None
   if hasattr(mol, '__sssAtoms'):
-    highlightAtoms = mol.__sssAtoms
+    highlightAtoms = listToLists(mol.__sssAtoms)
+    return Draw.DrawMolWithMatches(mol, highlightAtoms, molSize=molSize,
+                                   qry=getattr(mol, '__sssQry', None), label='',
+                                   options=drawOptions, doPNG=False, kekulize=kekulizeStructures)
   else:
     highlightAtoms = []
   kekulize = kekulizeStructures
@@ -262,8 +320,14 @@ def _toReactionPNG(rxn):
                               returnPNG=True)
 
 
+def _toReactionPNGRepr(rxn):
+  if _useSVG():
+    return None
+  return _toReactionPNG(rxn)
+
+
 def _toReactionSVG(rxn):
-  if not ipython_useSVG:
+  if not _useSVG():
     return None
   rc = copy.deepcopy(rxn)
   return Draw.ReactionToImage(rc, subImgSize=(int(molSize[0] / 3), molSize[1]), useSVG=True,
@@ -278,8 +342,14 @@ def _toMolBundlePNG(bundle):
   return fn(bundle, subImgSize=molSize, drawOptions=drawOptions, useSVG=False, returnPNG=True)
 
 
+def _toMolBundlePNGRepr(bundle):
+  if _useSVG():
+    return None
+  return _toMolBundlePNG(bundle)
+
+
 def _toMolBundleSVG(bundle):
-  if not ipython_useSVG:
+  if not _useSVG():
     return None
   if Draw._MolsToGridImageSaved is not None:
     fn = Draw._MolsToGridImageSaved
@@ -292,8 +362,10 @@ def _GetSubstructMatch(mol, query, *args, **kwargs):
   res = mol.__GetSubstructMatch(query, *args, **kwargs)
   if highlightSubstructs:
     mol.__sssAtoms = list(res)
+    mol.__sssQry = query
   else:
     mol.__sssAtoms = []
+    mol.__sssQry = None
   return res
 
 
@@ -304,8 +376,10 @@ def _GetSubstructMatches(mol, query, *args, **kwargs):
   res = mol.__GetSubstructMatches(query, *args, **kwargs)
   mol.__sssAtoms = []
   if highlightSubstructs:
-    for entry in res:
-      mol.__sssAtoms.extend(list(entry))
+    mol.__sssQry = query
+    mol.__sssAtoms = res
+  else:
+    mol.__sssQry = None
   return res
 
 
@@ -328,8 +402,7 @@ from IPython import display
 
 
 def ShowMols(mols, maxMols=50, **kwargs):
-  if 'useSVG' not in kwargs:
-    kwargs['useSVG'] = ipython_useSVG
+  kwargs['useSVG'] = _getUseSVG(kwargs)
   if 'returnPNG' not in kwargs:
     kwargs['returnPNG'] = True
   if InteractiveRenderer.isEnabled():
@@ -359,9 +432,9 @@ def ShowMols(mols, maxMols=50, **kwargs):
     return display.Image(data=res, format='png')
   return res
 
+
 def _DrawBit(fn, *args, **kwargs):
-  if 'useSVG' not in kwargs:
-    kwargs['useSVG'] = ipython_useSVG
+  kwargs['useSVG'] = _getUseSVG(kwargs)
 
   res = fn(*args, **kwargs)
   if kwargs['useSVG']:
@@ -371,14 +444,14 @@ def _DrawBit(fn, *args, **kwargs):
 
 
 def _DrawBits(fn, *args, **kwargs):
-  if 'useSVG' not in kwargs:
-    kwargs['useSVG'] = ipython_useSVG
+  kwargs['useSVG'] = _getUseSVG(kwargs)
 
   res = fn(*args, **kwargs)
   if kwargs['useSVG']:
     return SVG(res)
   sio = BytesIO(res)
   return Image.open(sio)
+
 
 def DrawMorganBit(mol, bitId, bitInfo, drawOptions=drawOptions, **kwargs):
   if Draw._DrawMorganBitSaved is not None:
@@ -387,6 +460,7 @@ def DrawMorganBit(mol, bitId, bitInfo, drawOptions=drawOptions, **kwargs):
     fn = Draw.DrawMorganBit
   return _DrawBit(fn, mol, bitId, bitInfo, drawOptions=drawOptions, **kwargs)
 
+
 def DrawMorganBits(*args, drawOptions=drawOptions, **kwargs):
   if Draw._DrawMorganBitsSaved is not None:
     fn = Draw._DrawMorganBitsSaved
@@ -394,12 +468,14 @@ def DrawMorganBits(*args, drawOptions=drawOptions, **kwargs):
     fn = Draw.DrawMorganBits
   return _DrawBit(fn, *args, drawOptions=drawOptions, **kwargs)
 
+
 def DrawRDKitBit(mol, bitId, bitInfo, drawOptions=drawOptions, **kwargs):
   if Draw._DrawRDKitBitSaved is not None:
     fn = Draw._DrawRDKitBitSaved
   else:
     fn = Draw.DrawRDKitBit
   return _DrawBit(fn, mol, bitId, bitInfo, drawOptions=drawOptions, **kwargs)
+
 
 def DrawRDKitBits(*args, drawOptions=drawOptions, **kwargs):
   if Draw._DrawRDKitBitsSaved is not None:
@@ -421,6 +497,7 @@ def EnableSubstructMatchRendering():
 _methodsToDelete = []
 _rendererInstalled = False
 
+
 def InstallIPythonRenderer():
   global _rendererInstalled
   if _rendererInstalled:
@@ -431,19 +508,19 @@ def InstallIPythonRenderer():
   # Github #8082
   UninstallIPythonRenderer()
 
-  rdchem.Mol._repr_png_ = _toPNG
+  rdchem.Mol._repr_png_ = _toPNGRepr
   rdchem.Mol._repr_svg_ = _toSVG
   _methodsToDelete.append((rdchem.Mol, '_repr_png_'))
   _methodsToDelete.append((rdchem.Mol, '_repr_svg_'))
   rdchem.Mol._repr_html_ = _toHTML
   _methodsToDelete.append((rdchem.Mol, '_repr_html_'))
 
-  rdChemReactions.ChemicalReaction._repr_png_ = _toReactionPNG
+  rdChemReactions.ChemicalReaction._repr_png_ = _toReactionPNGRepr
   rdChemReactions.ChemicalReaction._repr_svg_ = _toReactionSVG
   _methodsToDelete.append((rdChemReactions.ChemicalReaction, '_repr_png_'))
   _methodsToDelete.append((rdChemReactions.ChemicalReaction, '_repr_svg_'))
 
-  rdchem.MolBundle._repr_png_ = _toMolBundlePNG
+  rdchem.MolBundle._repr_png_ = _toMolBundlePNGRepr
   rdchem.MolBundle._repr_svg_ = _toMolBundleSVG
   _methodsToDelete.append((rdchem.MolBundle, '_repr_png_'))
   _methodsToDelete.append((rdchem.MolBundle, '_repr_svg_'))
@@ -469,8 +546,9 @@ def InstallIPythonRenderer():
   if not hasattr(rdchem.Mol, '__DebugMol'):
     rdchem.Mol.__DebugMol = rdchem.Mol.Debug
     rdchem.Mol.Debug = lambda self, useStdout=False: self.__DebugMol(useStdout=useStdout)
-        
+
   _rendererInstalled = True
+
 
 def DisableSubstructMatchRendering():
   if hasattr(rdchem.Mol, '__GetSubstructMatch'):
@@ -485,34 +563,34 @@ def UninstallIPythonRenderer():
   global _rendererInstalled, _methodsToDelete
 
   for cls, attr in _methodsToDelete:
-    if hasattr(cls,attr):
+    if hasattr(cls, attr):
       delattr(cls, attr)
 
   _methodsToDelete = []
 
   DisableSubstructMatchRendering()
 
-  if hasattr(Draw,'_MolsToGridImageSaved') and Draw._MolsToGridImageSaved is not None:
+  if hasattr(Draw, '_MolsToGridImageSaved') and Draw._MolsToGridImageSaved is not None:
     Draw.MolsToGridImage = Draw._MolsToGridImageSaved
     del Draw._MolsToGridImageSaved
-  if hasattr(Draw,'_DrawRDKitBitSaved') and Draw._DrawRDKitBitSaved is not None:
+  if hasattr(Draw, '_DrawRDKitBitSaved') and Draw._DrawRDKitBitSaved is not None:
     Draw.DrawRDKitBit = Draw._DrawRDKitBitSaved
     del Draw._DrawRDKitBitSaved
-  if hasattr(Draw,'_DrawRDKitBitsSaved') and Draw._DrawRDKitBitsSaved is not None:
+  if hasattr(Draw, '_DrawRDKitBitsSaved') and Draw._DrawRDKitBitsSaved is not None:
     Draw.DrawRDKitBits = Draw._DrawRDKitBitsSaved
     del Draw._DrawRDKitBitsSaved
-  if hasattr(Draw,'_DrawMorganBitSaved') and Draw._DrawMorganBitSaved is not None:
+  if hasattr(Draw, '_DrawMorganBitSaved') and Draw._DrawMorganBitSaved is not None:
     Draw.DrawMorganBit = Draw._DrawMorganBitSaved
     del Draw._DrawMorganBitSaved
-  if hasattr(Draw,'_DrawMorganBitsSaved') and Draw._DrawMorganBitsSaved is not None:
+  if hasattr(Draw, '_DrawMorganBitsSaved') and Draw._DrawMorganBitsSaved is not None:
     Draw.DrawMorganBits = Draw._DrawMorganBitsSaved
     del Draw._DrawMorganBitsSaved
 
   if hasattr(rdchem.Mol, '__DebugMol'):
     rdchem.Mol.Debug = rdchem.Mol.__DebugMol
     del rdchem.Mol.__DebugMol
-    
+
   _rendererInstalled = False
 
-InstallIPythonRenderer()
 
+InstallIPythonRenderer()

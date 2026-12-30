@@ -130,7 +130,9 @@ def GetMolLayers(original_molecule: Chem.rdchem.Mol, data_field_names: Optional[
   mol = _RemoveUnnecessaryHs(original_molecule, preserve_stereogenic_hs=True)
   _StripAtomMapLabels(mol)
 
-  Chem.CanonicalizeEnhancedStereo(mol)
+  # we only canonicalize the stereo groups if we are actually outputting enhanced stereo:
+  if cxflag & Chem.CXSmilesFields.CX_ENHANCEDSTEREO:
+    Chem.CanonicalizeEnhancedStereo(mol)
 
   formula = rdMolHash.MolHash(mol, rdMolHash.HashFunction.MolFormula)
 
@@ -263,7 +265,10 @@ def _CanonicalizeDataSGroup(sg, atRanks, bndOrder, fieldNames=("Atrop", ),
   if fieldName not in fieldNames:
     return None
 
-  data = sg.GetStringVectProp("DATAFIELDS")
+  data = sg.GetStringVectProp("DATAFIELDS") if sg.HasProp("DATAFIELDS") else ()
+  if not len(data):
+    # a FIELDNAME without FIELDDATA carries no value to canonicalize
+    return None
   if len(data) > 1:
     raise ValueError("cannot canonicalize data groups with multiple data fields")
   data = data[0]

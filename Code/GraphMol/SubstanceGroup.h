@@ -17,7 +17,6 @@
 #ifndef _RD_SGROUP_H
 #define _RD_SGROUP_H
 
-#include <iostream>
 #include <utility>
 #include <unordered_map>
 
@@ -60,7 +59,7 @@ class RDKIT_GRAPHMOL_EXPORT SubstanceGroup : public RDProps {
     CBOND,  // Internal/Contained bond
   };
 
-  typedef std::array<RDGeom::Point3D, 3> Bracket;
+  using Bracket = std::array<RDGeom::Point3D, 3>;
 
   //! Data structure for SAP lines (see V3000 spec)
   //! lvIdx may not be set; this signaled with value -1
@@ -211,6 +210,26 @@ class RDKIT_GRAPHMOL_EXPORT SubstanceGroup : public RDProps {
   //! definition of this substance group
   bool includesBond(unsigned int bondIdx) const;
 
+  //! like adjustToRemovedAtom(), for several removed atoms at once
+  //!   \c atomIndices must be sorted in increasing order
+  //! \returns whether or not anything was changed
+  bool adjustToRemovedAtoms(const std::vector<unsigned int> &atomIndices);
+
+  //! \returns whether any of the atoms in \c atomIndices, which must be
+  //! sorted in increasing order, is part of the definition of this substance
+  //! group
+  bool includesAnyAtom(const std::vector<unsigned int> &atomIndices) const;
+
+  //! like adjustToRemovedBond(), for several removed bonds at once
+  //!   \c bondIndices must be sorted in increasing order
+  //! \returns whether or not anything was changed
+  bool adjustToRemovedBonds(const std::vector<unsigned int> &bondIndices);
+
+  //! \returns whether any of the bonds in \c bondIndices, which must be
+  //! sorted in increasing order, is part of the definition of this substance
+  //! group
+  bool includesAnyBond(const std::vector<unsigned int> &bondIndices) const;
+
   //! Set owning molecule
   //! This only updates atoms and bonds; parent sgroup has to be updated
   //! independently, since parent might not exist at the time this is
@@ -250,12 +269,19 @@ const std::vector<std::string> sGroupTypes = {
 
 const std::vector<std::string> sGroupSubtypes = {"ALT", "RAN", "BLO"};
 const std::vector<std::string> sGroupConnectTypes = {"HH", "HT", "EU"};
+const std::vector<std::string> sGroupClasses = {
+    "AA",        "dAA",    "DNA",     "RNA",      "SUGAR",    "BASE",
+    "PHOSPHATE", "LINKER", "CHEM",    "LGRP",     "MODAA",    "MODdAA",
+    "MODDNA",    "MODRNA", "XLINKAA", "XLINKdAA", "XLINKDNA", "XLINKRNA",
+};
 
 RDKIT_GRAPHMOL_EXPORT bool isValidType(const std::string &type);
 
 RDKIT_GRAPHMOL_EXPORT bool isValidSubType(const std::string &type);
 
 RDKIT_GRAPHMOL_EXPORT bool isValidConnectType(const std::string &type);
+
+RDKIT_GRAPHMOL_EXPORT bool isValidClass(const std::string &sgroupClass);
 
 RDKIT_GRAPHMOL_EXPORT bool isSubstanceGroupIdFree(const ROMol &mol,
                                                   unsigned int id);
@@ -292,6 +318,30 @@ RDKIT_GRAPHMOL_EXPORT void removeSubstanceGroupsReferencingAtom(
 */
 RDKIT_GRAPHMOL_EXPORT void removeSubstanceGroupsReferencingBond(
     RWMol &mol, unsigned int idx);
+//! Removes SubstanceGroups which reference any of several atom indices
+/*!
+  This is equivalent to calling removeSubstanceGroupsReferencingAtom() for
+  each of the atoms, in order of decreasing index, but is linear in the size
+  of the SubstanceGroups instead of proportional to the number of atoms times
+  that size.
+
+  \param mol - molecule to be edited.
+  \param atomIndices - atom indices, sorted in increasing order
+*/
+RDKIT_GRAPHMOL_EXPORT void removeSubstanceGroupsReferencingAtoms(
+    RWMol &mol, const std::vector<unsigned int> &atomIndices);
+//! Removes SubstanceGroups which reference any of several bond indices
+/*!
+  This is equivalent to calling removeSubstanceGroupsReferencingBond() for
+  each of the bonds, in order of decreasing index, but is linear in the size
+  of the SubstanceGroups instead of proportional to the number of bonds times
+  that size.
+
+  \param mol - molecule to be edited.
+  \param bondIndices - bond indices, sorted in increasing order
+*/
+RDKIT_GRAPHMOL_EXPORT void removeSubstanceGroupsReferencingBonds(
+    RWMol &mol, const std::vector<unsigned int> &bondIndices);
 //! @}
 
 }  // namespace RDKit

@@ -18,6 +18,13 @@
 #include <boost/dynamic_bitset.hpp>
 #include <RDGeneral/Exceptions.h>
 
+#ifdef RDK_HAS_EIGEN3
+// Eigen module headers (LU/QR/SVD/...) must be included at global scope, not
+// inside a namespace. MolTransforms.h only needs the Matrix3d/Vector3d typedefs
+// (from Eigen/Core), so the full Eigen/Dense include lives here in the impl.
+#include <Eigen/Dense>
+#endif
+
 #ifndef RDK_HAS_EIGEN3
 constexpr double EIGEN_TOLERANCE = 5.0e-2;
 #endif
@@ -37,9 +44,8 @@ void transformAtom(Atom *atom, RDGeom::Transform3D &tform) {
 void transformMolsAtoms(ROMol *mol, RDGeom::Transform3D &tform) {
   PRECONDITION(mol, "no molecule");
 
-  ROMol::AtomIterator atomIt;
-  for (atomIt = mol->beginAtoms(); atomIt != mol->endAtoms(); atomIt++) {
-    transformAtom(*atomIt, tform);
+  for (auto atom : mol->atoms()) {
+    transformAtom(atom, tform);
   }
 }
 
@@ -74,16 +80,15 @@ void computeCovarianceTerms(const Conformer &conf,
   xx = xy = xz = yy = yz = zz = 0.0;
   const ROMol &mol = conf.getOwningMol();
   double wSum = 0.0;
-  for (ROMol::ConstAtomIterator cai = mol.beginAtoms(); cai != mol.endAtoms();
-       cai++) {
-    if (((*cai)->getAtomicNum() == 1) && (ignoreHs)) {
+  for (const auto atom : mol.atoms()) {
+    if ((atom->getAtomicNum() == 1) && (ignoreHs)) {
       continue;
     }
-    RDGeom::Point3D loc = conf.getAtomPos((*cai)->getIdx());
+    RDGeom::Point3D loc = conf.getAtomPos(atom->getIdx());
     loc -= center;
     double w = 1.0;
     if (weights) {
-      w = (*weights)[(*cai)->getIdx()];
+      w = (*weights)[atom->getIdx()];
     }
     wSum += w;
     xx += w * loc.x * loc.x;
@@ -130,16 +135,15 @@ void computeInertiaTerms(const Conformer &conf, const RDGeom::Point3D &center,
 
   xx = xy = xz = yy = yz = zz = 0.0;
   const ROMol &mol = conf.getOwningMol();
-  for (ROMol::ConstAtomIterator cai = mol.beginAtoms(); cai != mol.endAtoms();
-       cai++) {
-    if (((*cai)->getAtomicNum() == 1) && (ignoreHs)) {
+  for (const auto atom : mol.atoms()) {
+    if ((atom->getAtomicNum() == 1) && (ignoreHs)) {
       continue;
     }
-    RDGeom::Point3D loc = conf.getAtomPos((*cai)->getIdx());
+    RDGeom::Point3D loc = conf.getAtomPos(atom->getIdx());
     loc -= center;
     double w = 1.0;
     if (weights) {
-      w = (*weights)[(*cai)->getIdx()];
+      w = (*weights)[atom->getIdx()];
     }
     xx += w * (loc.y * loc.y + loc.z * loc.z);
     yy += w * (loc.x * loc.x + loc.z * loc.z);
@@ -152,7 +156,6 @@ void computeInertiaTerms(const Conformer &conf, const RDGeom::Point3D &center,
 }  // namespace
 
 #ifdef RDK_HAS_EIGEN3
-#include <Eigen/Dense>
 
 namespace {
 bool getEigenValEigenVectHelper(Eigen::Matrix3d &eigVecs,
@@ -247,8 +250,10 @@ bool computePrincipalAxesAndMomentsFromGyrationMatrix(
     return true;
   }
   auto origin = computeCentroid(conf, ignoreHs, weights);
+  // Note that this may not return a right-handed axis.
   bool res = getEigenValEigenVectFromCovMat(conf, axes, moments, origin,
                                             ignoreHs, true, weights);
+
   if (res && !weights) {
     conf.getOwningMol().setProp(axesPropName, axes, true);
     conf.getOwningMol().setProp(momentsPropName, moments, true);
@@ -259,7 +264,8 @@ bool computePrincipalAxesAndMomentsFromGyrationMatrix(
 RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
                                                const RDGeom::Point3D *center,
                                                bool normalizeCovar,
-                                               bool ignoreHs) {
+                                               bool ignoreHs,
+                                               double *eigenValues) {
   constexpr unsigned int DIM = 3;
   RDGeom::Point3D origin;
   if (!center) {
@@ -271,8 +277,8 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
   auto *trans = new RDGeom::Transform3D;
   trans->setToIdentity();
 
-  // if we have a single atom system we don't need to do anyhting setting
-  // translation is sufficient
+  // If we have a single atom system we don't need to do anything setting
+  // translation is sufficient.
   if (nAtms > 1) {
     Eigen::Matrix3d eigVecs;
     Eigen::Vector3d eigVals;
@@ -291,6 +297,9 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
                 });
       for (unsigned int col = 0; col < DIM; ++col) {
         unsigned int colSorted = eigValsSorted.at(col).first;
+        if (eigenValues) {
+          eigenValues[colSorted] = eigValsSorted.at(col).second;
+        }
         for (unsigned int row = 0; row < DIM; ++row) {
           trans->setVal(col, row, eigVecs(row, colSorted));
         }
@@ -299,16 +308,25 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
   }
   origin *= -1.0;
 
-  // In some situations we can end up with one or more negative values on the
-  //  diagonal. An odd number of these will result in an inversion of the
-  //  structure, so we need to check for that and, if necessary, correct by
-  //  negating one row
-  if (trans->getVal(0, 0) * trans->getVal(1, 1) * trans->getVal(2, 2) < 0) {
+  // Check that we have received a right-handed coordinate axis -
+  // this is not guaranteed from the jacobi routine. The test
+  // is to see whether the determinant of the eigenvector matrix (which
+  // is the equivalent of ( {vec1 cross vec2} dot vec3 ) is +1 or
+  // -1. In the latter case, it is left-handed, so reverse the sign
+  // of one of the vectors (in this case the z).  This fix came from
+  // Andy Grant, RIP.
+  double test =
+      trans->getVal(0, 2) * (trans->getVal(1, 0) * trans->getVal(2, 1) -
+                             trans->getVal(2, 0) * trans->getVal(1, 1)) +
+      trans->getVal(1, 2) * (trans->getVal(2, 0) * trans->getVal(0, 1) -
+                             trans->getVal(2, 1) * trans->getVal(0, 0)) +
+      trans->getVal(2, 2) * (trans->getVal(0, 0) * trans->getVal(1, 1) -
+                             trans->getVal(1, 0) * trans->getVal(0, 1));
+  if (test < 0.0) {
     for (auto i = 0; i < 3; ++i) {
       trans->setVal(2, i, trans->getVal(2, i) * -1);
     }
   }
-
   trans->TransformPoint(origin);
   trans->SetTranslation(origin);
 
@@ -318,7 +336,8 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
 RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
                                                const RDGeom::Point3D *center,
                                                bool normalizeCovar,
-                                               bool ignoreHs) {
+                                               bool ignoreHs,
+                                               double *retEigenValues) {
   RDGeom::Point3D origin;
   if (!center) {
     origin = computeCentroid(conf, ignoreHs);
@@ -330,7 +349,7 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
   // find the eigen values and eigen vectors for the covMat
   RDNumeric::DoubleMatrix eigVecs(3, 3);
   RDNumeric::DoubleVector eigVals(3);
-  // if we have a single atom system we don't need to do anyhting other than
+  // if we have a single atom system we don't need to do anything other than
   // setting translation
   // translation
   unsigned int nAtms = conf.getNumAtoms();
@@ -339,11 +358,16 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
   // set the translation
   origin *= -1.0;
   // trans->SetTranslation(origin);
-  // if we have a single atom system we don't need to do anyhting setting
+  // if we have a single atom system we don't need to do anything setting
   // translation is sufficient
   if (nAtms > 1) {
     RDNumeric::EigenSolvers::powerEigenSolver(3, *covMat, eigVals, eigVecs,
                                               conf.getNumAtoms());
+    if (retEigenValues) {
+      retEigenValues[0] = eigVals[0];
+      retEigenValues[1] = eigVals[1];
+      retEigenValues[2] = eigVals[2];
+    }
     // deal with zero eigen value systems
     unsigned int i, j, dim = 3;
     for (i = 0; i < 3; ++i) {
@@ -453,17 +477,13 @@ void _toBeMovedIdxList(const ROMol &mol, unsigned int iAtomId,
   visitedIdx[jAtomId] = 1;
   unsigned int tIdx;
   unsigned int wIdx;
-  ROMol::ADJ_ITER nbrIdx;
-  ROMol::ADJ_ITER endNbrs;
   bool doMainLoop;
   while (stack.size()) {
     doMainLoop = false;
     tIdx = stack.top();
     const Atom *tAtom = mol.getAtomWithIdx(tIdx);
-    boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(tAtom);
-    unsigned int eIdx;
-    for (eIdx = 0; nbrIdx != endNbrs; ++nbrIdx, ++eIdx) {
-      wIdx = (mol[*nbrIdx])->getIdx();
+    for (auto atom : mol.atomNeighbors(tAtom)) {
+      wIdx = atom->getIdx();
       if (!visitedIdx[wIdx]) {
         visitedIdx[wIdx] = 1;
         stack.push(wIdx);

@@ -12,30 +12,98 @@
 
 #include <RDGeneral/RDLog.h>
 
+#include <exception>
+#include <ostream>
+
 namespace RDKit {
 
 namespace v2 {
 namespace FileParsers {
 
-MultithreadedMolSupplier::~MultithreadedMolSupplier() {
-  endThreads();
-  // destroy all objects in the input queue
-  d_inputQueue->clear();
+void MultithreadedMolSupplier::initFromSettings(bool takeOwnership,
+                                                const Parameters &params) {
+  df_owner = takeOwnership;
+  d_params = params;
+  d_params.numWriterThreads = getNumThreadsToUse(params.numWriterThreads);
+  d_inputQueue.reset(new inputQueue_t(d_params.sizeInputQueue));
+  d_outputQueue.reset(new outputQueue_t(d_params.sizeOutputQueue));
+}
+
+void MultithreadedMolSupplier::close() {
+  df_forceStop = true;
+
+  // close() is called from the destructor, and will be
+  // triggered if an exception is thrown. If this happens,
+  // the queues might not be initialized, so make sure
+  // they are initialized before dereferencing them.
+  if (d_outputQueue) {
+    d_outputQueue->setDone();
+  }
+
   if (df_started) {
-    std::tuple<RWMol *, std::string, unsigned int> r;
-    while (d_outputQueue->pop(r)) {
-      RWMol *m = std::get<0>(r);
-      delete m;
+    if (d_inputQueue) {
+      // Clear the queues until they are empty
+      //  d_inputQueue->clear is not thread-safe
+      std::tuple<std::string, unsigned int, unsigned int> r;
+      while (d_inputQueue->pop(r)) {
+      }
+    }
+    // clear the output queues, they might be full
+    //  and blocking the writer threads, note
+    //  that while ending threads the writers may
+    //  put a few more items back in the queue
+    if (d_outputQueue) {
+      std::tuple<RWMol *, std::string, unsigned int> mol_r;
+      while (d_outputQueue->pop(mol_r)) {
+        delete std::get<0>(mol_r);
+      }
     }
   }
-  // destroy all objects in the output queue
-  d_outputQueue->clear();
+
+  endThreads();
+
+  // notify the queue again that it is done in case
+  //  anyone is waiting on it
+  if (d_outputQueue) {
+    d_outputQueue->setDone();
+  }
+
+  // destroy all objects in the input and output queues
+  //  and anything missed put in the queues while
+  //  the threads were endings
+  if (d_inputQueue) {
+    d_inputQueue->clear();
+  }
+
+  if (d_outputQueue) {
+    // destroy all objects in the output queue
+    std::tuple<RWMol *, std::string, unsigned int> r;
+    while (d_outputQueue->pop(r)) {
+      delete std::get<0>(r);
+    }
+  }
+
+  // close external streams if any
+  //  destructors are called child to parent, however the threads
+  //  need to be ended before shutting down streams, so override this
+  //  in the child class.
+  closeStreams();
+  df_started = false;
+}
+
+void MultithreadedMolSupplier::closeStreams() {
+  if (df_owner && dp_inStream) {
+    delete dp_inStream;
+  }
+  df_owner = false;
+  dp_inStream = nullptr;
+  df_started = false;
 }
 
 void MultithreadedMolSupplier::reader() {
   std::string record;
   unsigned int lineNum, index;
-  while (extractNextRecord(record, lineNum, index)) {
+  while (!df_forceStop && extractNextRecord(record, lineNum, index)) {
     if (readCallback) {
       try {
         record = readCallback(record, index);
@@ -45,22 +113,24 @@ void MultithreadedMolSupplier::reader() {
       }
     }
     auto r = std::make_tuple(record, lineNum, index);
-    d_inputQueue->push(r);
+    if (!df_forceStop) {
+      d_inputQueue->push(r);
+    }
   }
   d_inputQueue->setDone();
 }
 
 void MultithreadedMolSupplier::writer() {
   std::tuple<std::string, unsigned int, unsigned int> r;
-  while (d_inputQueue->pop(r)) {
+  while (!df_forceStop && d_inputQueue->pop(r)) {
     try {
-      std::unique_ptr<RWMol> mol(
-          processMoleculeRecord(std::get<0>(r), std::get<1>(r)));
-      if (mol && writeCallback) {
+      auto mol = processMoleculeRecord(std::get<0>(r), std::get<1>(r));
+      if (!df_forceStop && mol && writeCallback) {
         writeCallback(*mol, std::get<0>(r), std::get<2>(r));
       }
       auto temp = std::tuple<RWMol *, std::string, unsigned int>{
           mol.release(), std::get<0>(r), std::get<2>(r)};
+
       d_outputQueue->push(temp);
     } catch (...) {
       // fill the queue wih a null value
@@ -69,9 +139,24 @@ void MultithreadedMolSupplier::writer() {
       d_outputQueue->push(nullValue);
     }
   }
-  if (d_threadCounter != d_params.numWriterThreads) {
-    ++d_threadCounter;
+
+  // Protect the shared writer-thread counter.
+  // Note that d_threadEndCounter starts at 1, so that the last thread
+  // to finish will set the output queue to done.
+  // We can't use d_writerThreads.size() here because for the case
+  // of many threads and a small number of records, some threads may
+  // finish before others have started.
+  d_threadCounterMutex.lock();
+  if (d_threadEndCounter < d_params.numWriterThreads) {
+    ++d_threadEndCounter;
+    d_threadCounterMutex.unlock();
   } else {
+    // Here we need to unlock the threadCounterMutex before we setDone on the
+    //  outputQueue.  This causes a notification to the queue which may
+    //  actually have elements in it.  This notification may unblock the queue
+    //  which allows waiting threads to get their last attempt at adding to it
+    //  which will end up here and deadlock.
+    d_threadCounterMutex.unlock();
     d_outputQueue->setDone();
   }
 }
@@ -82,7 +167,7 @@ std::unique_ptr<RWMol> MultithreadedMolSupplier::next() {
     startThreads();
   }
   std::tuple<RWMol *, std::string, unsigned int> r;
-  if (d_outputQueue->pop(r)) {
+  if (!df_forceStop && d_outputQueue->pop(r)) {
     d_lastItemText = std::get<1>(r);
     d_lastRecordId = std::get<2>(r);
     std::unique_ptr<RWMol> res{std::get<0>(r)};
@@ -98,20 +183,26 @@ std::unique_ptr<RWMol> MultithreadedMolSupplier::next() {
   return nullptr;
 }
 
+// this calls joins on the reader and writer threads
+//  and waits until completion.  To actually force a stop
+//  call close which handles the input and output queues
 void MultithreadedMolSupplier::endThreads() {
   if (!df_started) {
     return;
   }
-  d_readerThread.join();
+
+  // stop the writers before stopping the readers
+  //  otherwise there might be a deadlock
   for (auto &thread : d_writerThreads) {
     thread.join();
   }
+  d_readerThread.join();
 }
 
 void MultithreadedMolSupplier::startThreads() {
-  // run the reader function in a seperate thread
+  // run the reader function in a separate thread
   d_readerThread = std::thread(&MultithreadedMolSupplier::reader, this);
-  // run the writer function in seperate threads
+  // run the writer function in separate threads
   for (unsigned int i = 0; i < d_params.numWriterThreads; i++) {
     d_writerThreads.emplace_back(
         std::thread(&MultithreadedMolSupplier::writer, this));
@@ -119,7 +210,10 @@ void MultithreadedMolSupplier::startThreads() {
 }
 
 bool MultithreadedMolSupplier::atEnd() {
-  return (d_outputQueue->isEmpty() && d_outputQueue->getDone());
+  // the empty and done checks have to happen under a single lock: a writer can
+  // push its last item and set done between the two checks, which would make
+  // atEnd() report the end of the supplier with an item still in the queue
+  return d_outputQueue->isEmptyAndDone();
 }
 
 unsigned int MultithreadedMolSupplier::getLastRecordId() const {

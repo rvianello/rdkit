@@ -1,5 +1,5 @@
 #
-# Copyright (C) 2004-2008 Greg Landrum and Rational Discovery LLC
+# Copyright (C) 2004-2008 Greg Landrum and other RDKit contributors
 #
 #   @@ All Rights Reserved @@
 #  This file is part of the RDKit.
@@ -1178,11 +1178,6 @@ def GetAllPharmacophoreMatches(matches, bounds, pcophore, useDownsampling=0, pro
       if verbose:
         print('  ..CoarseScreen: Pass')
 
-      if verbose:
-        print('pre update:')
-        for row in bm:
-          print(' ', ' '.join(['% 4.2f' % x for x in row]))
-
       bm = UpdatePharmacophoreBounds(bounds.copy(), atomMatch, pcophore)
       if verbose:
         print('pre downsample:')
@@ -1218,6 +1213,10 @@ def ComputeChiralVolume(mol, centerIdx, confId=-1):
     >>> import os.path
     >>> from rdkit import RDConfig
     >>> dataDir = os.path.join(RDConfig.RDCodeDir,'Chem/Pharm3D/test_data')
+
+    This function only makes sense if we're using legacy stereo perception
+    >>> origVal = Chem.GetUseLegacyStereoPerception()
+    >>> Chem.SetUseLegacyStereoPerception(True)
 
     R configuration atoms give negative volumes:
 
@@ -1258,6 +1257,7 @@ def ComputeChiralVolume(mol, centerIdx, confId=-1):
     >>> ComputeChiralVolume(mol, 1) > 0
     True
 
+    >>> Chem.SetUseLegacyStereoPerception(origVal)
 
   """
   conf = mol.GetConformer(confId)

@@ -1,5 +1,5 @@
 #
-#  Copyright (C) 2003-2023  Greg Landrum and other RDKit contributors
+#  Copyright (C) 2003-2025  Greg Landrum and other RDKit contributors
 #         All Rights Reserved
 #
 """ This is a rough coverage test of the python wrapper
@@ -22,13 +22,12 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from io import BytesIO, StringIO
 
+import numpy as np
+
 import rdkit.Chem.rdDepictor
 from rdkit import Chem, DataStructs, RDConfig, __version__, rdBase
-from rdkit.Chem import rdqueries
-from rdkit.Chem import AllChem
+from rdkit.Chem import AllChem, rdqueries
 from rdkit.Chem.Scaffolds import MurckoScaffold
-
-import numpy as np
 
 # Boost functions are NOT found by doctest, this "fixes" them
 #  by adding the doctests to a fake module
@@ -489,6 +488,23 @@ class TestCase(unittest.TestCase):
     self.assertEqual(m.GetAtomWithIdx(2).GetDegree(), 4)
     self.assertEqual(m.GetAtomWithIdx(1).GetDegree(), 2)
 
+    # AddHsParameters
+    params = Chem.AddHsParameters()
+    params.skipQueries = True
+    m = Chem.MolFromSmiles('CC')
+    self.assertIsNotNone(m)
+    nm = Chem.AddHs(m)
+    self.assertEqual(nm.GetNumAtoms(), 8)
+    nm = Chem.AddHs(m, params)
+    self.assertEqual(nm.GetNumAtoms(), 8)
+
+    m = Chem.MolFromSmarts('[CH3][CH3]')
+    self.assertIsNotNone(m)
+    nm = Chem.AddHs(m)
+    self.assertEqual(nm.GetNumAtoms(), 8)
+    nm = Chem.AddHs(m, params)
+    self.assertEqual(nm.GetNumAtoms(), 2)
+
   def test15Neighbors(self):
     m = Chem.MolFromSmiles('CC(=O)[OH]')
     self.assertTrue(m.GetNumAtoms() == 4)
@@ -596,7 +612,26 @@ class TestCase(unittest.TestCase):
     m = Chem.MolFromSmiles('C1=CN=CC=C1')
     m.SetProp("int", "1000")
     m.SetProp("double", "10000.123")
-    self.assertEqual(m.GetPropsAsDict(), {"int": 1000, "double": 10000.123})
+    m.SetProp("double spaces", " 10000.123 ")
+    # Github #8890: test that string properties preserve spaces
+    m.SetProp("string spaces", " foo ")
+    m.SetProp("string whitespace", " \t")
+    self.assertEqual(
+      m.GetPropsAsDict(), {
+        "int": 1000,
+        "double": 10000.123,
+        "double spaces": 10000.123,
+        "string spaces": " foo ",
+        "string whitespace": " \t"
+      })
+    self.assertEqual(
+      m.GetPropsAsDict(autoConvertStrings=False), {
+        "int": "1000",
+        "double": "10000.123",
+        "double spaces": " 10000.123 ",
+        "string spaces": " foo ",
+        "string whitespace": " \t"
+      })
 
     self.assertEqual(type(m.GetPropsAsDict()['int']), int)
     self.assertEqual(type(m.GetPropsAsDict()['double']), float)
@@ -1653,8 +1688,9 @@ M  END
     """
     m = Chem.MolFromSmiles('F[C@]([C@])(Cl)Br')
     Chem.AssignStereochemistry(m, 1)
-    self.assertTrue(m.GetAtomWithIdx(1).HasProp('_CIPCode'))
-    self.assertFalse(m.GetAtomWithIdx(2).HasProp('_CIPCode'))
+    if Chem.GetUseLegacyStereoPerception():
+      self.assertTrue(m.GetAtomWithIdx(1).HasProp('_CIPCode'))
+      self.assertFalse(m.GetAtomWithIdx(2).HasProp('_CIPCode'))
     Chem.RemoveStereochemistry(m)
     self.assertFalse(m.GetAtomWithIdx(1).HasProp('_CIPCode'))
 
@@ -1665,7 +1701,10 @@ M  END
 
     m = Chem.MolFromSmiles('F\\C=C/Cl')
     self.assertTrue(m.GetBondWithIdx(0).GetStereo() == Chem.BondStereo.STEREONONE)
-    self.assertTrue(m.GetBondWithIdx(1).GetStereo() == Chem.BondStereo.STEREOZ)
+    if Chem.GetUseLegacyStereoPerception():
+      self.assertTrue(m.GetBondWithIdx(1).GetStereo() == Chem.BondStereo.STEREOZ)
+    else:
+      self.assertTrue(m.GetBondWithIdx(1).GetStereo() == Chem.BondStereo.STEREOCIS)
     atoms = m.GetBondWithIdx(1).GetStereoAtoms()
     self.assertTrue(0 in atoms)
     self.assertTrue(3 in atoms)
@@ -1750,7 +1789,10 @@ M  END
       smi = Chem.MolToSmiles(mol, isomericSmiles=True)
       self.allStereoBonds([bond])
       self.assertEqual(smi, "F/C=C/F")
-      self.assertDoubleBondStereo(smi, Chem.BondStereo.STEREOE)
+      if Chem.GetUseLegacyStereoPerception():
+        self.assertDoubleBondStereo(smi, Chem.BondStereo.STEREOE)
+      else:
+        self.assertDoubleBondStereo(smi, Chem.BondStereo.STEREOTRANS)
 
       bond.SetStereo(Chem.BondStereo.STEREOCIS)
       self.assertEqual(bond.GetStereo(), Chem.BondStereo.STEREOCIS)
@@ -1759,7 +1801,10 @@ M  END
       smi = Chem.MolToSmiles(mol, isomericSmiles=True)
       self.allStereoBonds([bond])
       self.assertEqual(smi, r"F/C=C\F")
-      self.assertDoubleBondStereo(smi, Chem.BondStereo.STEREOZ)
+      if Chem.GetUseLegacyStereoPerception():
+        self.assertDoubleBondStereo(smi, Chem.BondStereo.STEREOZ)
+      else:
+        self.assertDoubleBondStereo(smi, Chem.BondStereo.STEREOCIS)
 
   def recursive_enumerate_stereo_bonds(self, mol, done_bonds, bonds):
     if not bonds:
@@ -1770,17 +1815,22 @@ M  END
     child_bonds = bonds[1:]
     self.assertEqual(len(list(bond.GetStereoAtoms())), 2)
     bond.SetStereo(Chem.BondStereo.STEREOTRANS)
-    for isomer in self.recursive_enumerate_stereo_bonds(mol, done_bonds + [Chem.BondStereo.STEREOE],
+    for isomer in self.recursive_enumerate_stereo_bonds(mol,
+                                                        done_bonds + [Chem.BondStereo.STEREOTRANS],
                                                         child_bonds):
       yield isomer
 
     self.assertEqual(len(list(bond.GetStereoAtoms())), 2)
     bond.SetStereo(Chem.BondStereo.STEREOCIS)
-    for isomer in self.recursive_enumerate_stereo_bonds(mol, done_bonds + [Chem.BondStereo.STEREOZ],
+    for isomer in self.recursive_enumerate_stereo_bonds(mol,
+                                                        done_bonds + [Chem.BondStereo.STEREOCIS],
                                                         child_bonds):
       yield isomer
 
   def testBondSetStereoDifficultCase(self):
+    origVal = Chem.GetUseLegacyStereoPerception()
+    Chem.SetUseLegacyStereoPerception(False)
+
     unspec_smiles = "CCC=CC(CO)=C(C)CC"
     mol = Chem.MolFromSmiles(unspec_smiles)
     Chem.FindPotentialStereoBonds(mol)
@@ -1807,6 +1857,7 @@ M  END
       self.assertEqual(bond_stereo, round_trip_stereo)
 
     self.assertEqual(len(isomers), 4)
+    Chem.SetUseLegacyStereoPerception(origVal)
 
   def getNumUnspecifiedBondStereo(self, smi):
     mol = Chem.MolFromSmiles(smi)
@@ -1814,6 +1865,8 @@ M  END
 
     count = 0
     for bond in mol.GetBonds():
+      if bond.GetStereo() != Chem.BondStereo.STEREONONE:
+        print(bond.GetIdx(), bond.GetStereo())
       if bond.GetStereo() == Chem.BondStereo.STEREOANY:
         count += 1
 
@@ -1823,7 +1876,7 @@ M  END
     # this one is much trickier because a double bond can gain and
     # lose it's stereochemistry based upon whether 2 other double
     # bonds have the same or different stereo chemistry.
-
+    Chem.SetUseLegacyStereoPerception(True)
     unspec_smiles = "CCC=CC(C=CCC)=C(CO)CC"
     mol = Chem.MolFromSmiles(unspec_smiles)
     Chem.FindPotentialStereoBonds(mol)
@@ -1839,6 +1892,7 @@ M  END
     for bond_stereo, isomer in self.recursive_enumerate_stereo_bonds(mol, [], stereo_bonds):
       isosmi = Chem.MolToSmiles(isomer, isomericSmiles=True)
       isomers.add(isosmi)
+      print(isosmi)
 
     self.assertEqual(len(isomers), 3)
 
@@ -1846,6 +1900,7 @@ M  END
     # introduction of a new symmetry
     counts = {}
     for isosmi in isomers:
+      print(isosmi)
       num_unspecified = self.getNumUnspecifiedBondStereo(isosmi)
       counts[num_unspecified] = counts.get(num_unspecified, 0) + 1
 
@@ -2148,6 +2203,12 @@ CAS<~>
     self.assertTrue(m1.GetNumAtoms() == 12)
     self.assertTrue(m1.GetNumConformers() == 2)
 
+  def testRingInfoKeepsMolAlive(self):
+    ri = Chem.MolFromSmiles('c1ccccc1').GetRingInfo()
+    others = [Chem.MolFromSmiles('CCCCCCCCCC') for _ in range(1000)]
+    self.assertEqual(ri.NumRings(), 1)
+    self.assertEqual(ri.AtomRings(), ((0, 1, 2, 3, 4, 5), ))
+
   def test45RingInfo(self):
     """ test the RingInfo class
 
@@ -2180,10 +2241,10 @@ CAS<~>
     self.assertTrue(ri.IsAtomInRingOfSize(2, 3))
     self.assertTrue(ri.IsBondInRingOfSize(2, 3))
     self.assertTrue(ri.IsBondInRingOfSize(2, 4))
-    self.assertEqual(ri.AtomRings(), ((0, 3, 2, 1), (4, 3, 2)))
-    self.assertEqual(ri.BondRings(), ((4, 2, 1, 0), (3, 2, 5)))
+    self.assertEqual(ri.AtomRings(), ((2, 3, 4), (0, 1, 2, 3)))
+    self.assertEqual(ri.BondRings(), ((2, 3, 5), (0, 1, 2, 4)))
     self.assertEqual(len(ri.AtomMembers(2)), 2)
-    self.assertEqual(ri.AtomRingSizes(2), (4, 3))
+    self.assertEqual(ri.AtomRingSizes(2), (3, 4))
     self.assertEqual(ri.AtomRingSizes(99), ())
     self.assertTrue(ri.AreAtomsInSameRing(2, 3))
     self.assertFalse(ri.AreAtomsInSameRing(1, 4))
@@ -2197,7 +2258,7 @@ CAS<~>
     self.assertTrue(ri.AreRingsFused(0, 1))
     self.assertTrue(ri.NumFusedBonds(0) == 1)
     self.assertTrue(ri.NumFusedBonds(1) == 1)
-    self.assertEqual(ri.BondRingSizes(2), (4, 3))
+    self.assertEqual(ri.BondRingSizes(2), (3, 4))
     self.assertEqual(ri.BondRingSizes(0), (4, ))
     self.assertEqual(ri.BondRingSizes(99), ())
     self.assertTrue(ri.AreBondsInSameRing(1, 2))
@@ -2208,15 +2269,12 @@ CAS<~>
     self.assertFalse(ri.AreBondsInSameRingOfSize(1, 2, 3))
     self.assertFalse(ri.AreBondsInSameRingOfSize(1, 3, 4))
 
-    if hasattr(Chem, 'FindRingFamilies'):
-      ri = m.GetRingInfo()
-      self.assertFalse(ri.AreRingFamiliesInitialized())
-      Chem.FindRingFamilies(m)
-      ri = m.GetRingInfo()
-      self.assertTrue(ri.AreRingFamiliesInitialized())
-      self.assertEqual(ri.NumRingFamilies(), 2)
-      self.assertEqual(sorted(ri.AtomRingFamilies()), [(0, 1, 2, 3), (2, 3, 4)])
-      self.assertEqual(sorted(ri.BondRingFamilies()), [(0, 1, 2, 4), (2, 3, 5)])
+    # ring families are initialized during symmetrizeSSSR in sanitization
+    ri = m.GetRingInfo()
+    self.assertTrue(ri.AreRingFamiliesInitialized())
+    self.assertEqual(ri.NumRingFamilies(), 2)
+    self.assertEqual(sorted(ri.AtomRingFamilies()), [(0, 1, 2, 3), (2, 3, 4)])
+    self.assertEqual(sorted(ri.BondRingFamilies()), [(0, 1, 2, 4), (2, 3, 5)])
 
   def test46ReplaceCore(self):
     """ test the ReplaceCore functionality
@@ -3372,6 +3430,33 @@ CAS<~>
     self.assertEqual(atom.GetPDBResidueInfo().GetResidueName(), 'HOH')
     self.assertEqual(atom.GetDegree(), 0)
 
+  def testAtomMonomerInfo(self):
+    m = Chem.MolFromSmiles('CCO')
+    info = Chem.AtomMonomerInfo()
+    info.SetChainId('A')
+    info.SetResidueName('FOO')
+    info.SetResidueNumber(12)
+    info.SetMonomerClass('LINK')
+    m.GetAtomWithIdx(1).SetMonomerInfo(info)
+
+    info2 = m.GetAtomWithIdx(1).GetMonomerInfo()
+    self.assertEqual(info2.GetChainId(), 'A')
+    self.assertEqual(info2.GetResidueName(), 'FOO')
+    self.assertEqual(info2.GetResidueNumber(), 12)
+    self.assertEqual(info2.GetMonomerClass(), 'LINK')
+
+    # test that this can be cast into the PDBResidueInfo subclass
+    info.SetMonomerType(Chem.AtomMonomerType.PDBRESIDUE)
+    m.GetAtomWithIdx(1).SetMonomerInfo(info)
+    pdb_res_info = m.GetAtomWithIdx(1).GetPDBResidueInfo()
+    self.assertIsNotNone(pdb_res_info)
+    self.assertEqual(pdb_res_info.GetChainId(), 'A')
+    self.assertEqual(pdb_res_info.GetResidueName(), 'FOO')
+    self.assertEqual(pdb_res_info.GetResidueNumber(), 12)
+    self.assertEqual(pdb_res_info.GetMonomerClass(), 'LINK')
+    self.assertEqual(pdb_res_info.GetSerialNumber(), 0)
+    self.assertIn('FOO A  12', Chem.MolToPDBBlock(m))
+
   def test85AtomCopying(self):
     """Can a copied atom be added to a molecule?"""
     import copy
@@ -3496,6 +3581,10 @@ CAS<~>
     # github issue 430:
     m = Chem.MolFromSmiles('OCCCCN')
     self.assertRaises(ValueError, lambda: Chem.FragmentOnBonds(m, ()))
+
+    # duplicate bond indices
+    m = Chem.MolFromSmiles('OCCN')
+    self.assertRaises(ValueError, lambda: Chem.FragmentOnBonds(m, (0, 2, 2)))
 
   def test88QueryAtoms(self):
     from rdkit.Chem import rdqueries
@@ -3891,7 +3980,7 @@ CAS<~>
     qps = Chem.AdjustQueryParameters()
     qps.makeAtomsGeneric = True
     am = Chem.AdjustQueryProperties(m, qps)
-    self.assertEqual(Chem.MolToSmarts(am), '*1-*-*-*-1-*-*')
+    self.assertEqual(Chem.MolToSmarts(am), '[D2]1-[D2]-[D2]-[D3]-1-*-*')
     qps.makeAtomsGenericFlags = Chem.ADJUST_IGNORERINGS
     am = Chem.AdjustQueryProperties(m, qps)
     self.assertEqual(Chem.MolToSmarts(am), '[#6&D2]1-[#6&D2]-[#6&D2]-[#6&D3]-1-*-*')
@@ -3915,7 +4004,7 @@ CAS<~>
     qps = Chem.AdjustQueryParameters()
     qps.makeAtomsGeneric = True
     am = Chem.AdjustQueryProperties(m, qps)
-    self.assertEqual(Chem.MolFragmentToSmarts(am, [0, 1, 2]), '*-*-*')
+    self.assertEqual(Chem.MolFragmentToSmarts(am, [3, 4, 5]), '[D3]-*-*')
 
   def testAdjustQueryPropertiesgithubIssue1474(self):
     core = Chem.MolFromSmiles('[*:1]C1N([*:2])C([*:3])O1')
@@ -4384,12 +4473,24 @@ $$$$
     self.assertTrue(resMolSuppl.WasCanceled())
 
   def testAtomBondProps(self):
+    origVal = Chem.GetUseLegacyStereoPerception()
+    Chem.SetUseLegacyStereoPerception(True)
+    m = Chem.MolFromSmiles('c1ccccc1C(C)C')
+    for atom in m.GetAtoms():
+      d = atom.GetPropsAsDict()
+      self.assertEqual(set(d.keys()), set(['_CIPRank', '__computedProps']))
+      self.assertEqual(type(d['_CIPRank']), int)
+      self.assertEqual(list(d['__computedProps']), ['_CIPRank'])
+
     m = Chem.MolFromSmiles('c1ccccc1')
+    self.assertEqual(Chem.ComputeAtomCIPRanks(m), (0, 0, 0, 0, 0, 0))
     for atom in m.GetAtoms():
       d = atom.GetPropsAsDict()
       self.assertEqual(set(d.keys()), set(['_CIPRank', '__computedProps']))
       self.assertEqual(d['_CIPRank'], 0)
       self.assertEqual(list(d['__computedProps']), ['_CIPRank'])
+
+    Chem.SetUseLegacyStereoPerception(origVal)
 
     for bond in m.GetBonds():
       self.assertEqual(bond.GetPropsAsDict(), {})
@@ -4625,6 +4726,23 @@ $$$$
       with self.assertRaises(ValueError) as e:
         ob.GetIntProp("foo")
       self.assertEqual(str(e.exception), errors["int overflow"])
+
+    self.assertEqual(m.GetName(), "")
+
+    m.SetName("ethane")
+    self.assertEqual(m.GetName(), "ethane")
+    self.assertEqual(m.GetProp("_Name"), "ethane")
+
+    m.SetProp("_Name", "updated name")
+    self.assertEqual(m.GetName(), "updated name")
+
+    m.ClearProp("_Name")
+    self.assertEqual(m.GetName(), "")
+
+    rwm = Chem.RWMol(m)
+    rwm.SetName("editable ethane")
+    self.assertEqual(rwm.GetName(), "editable ethane")
+    self.assertEqual(rwm.GetProp("_Name"), "editable ethane")
 
   def testInvariantException(self):
     m = Chem.MolFromSmiles("C")
@@ -5332,30 +5450,37 @@ width='200px' height='200px' >
 
   def testAssignStereochemistryFrom3D(self):
 
-    def _stereoTester(mol, expectedCIP, expectedStereo):
-      mol.UpdatePropertyCache()
-      self.assertEqual(mol.GetNumAtoms(), 9)
-      self.assertFalse(mol.GetAtomWithIdx(1).HasProp("_CIPCode"))
-      self.assertEqual(mol.GetBondWithIdx(3).GetStereo(), Chem.BondStereo.STEREONONE)
-      for bond in mol.GetBonds():
-        bond.SetBondDir(Chem.BondDir.NONE)
-
+    def _stereoTester(mol, expectedTag, expectedStereo):
       Chem.AssignStereochemistryFrom3D(mol)
-      self.assertTrue(mol.GetAtomWithIdx(1).HasProp("_CIPCode"))
-      self.assertEqual(mol.GetAtomWithIdx(1).GetProp("_CIPCode"), expectedCIP)
+      self.assertEqual(mol.GetNumAtoms(), 9)
+      self.assertEqual(mol.GetAtomWithIdx(1).GetChiralTag(), expectedTag)
       self.assertEqual(mol.GetBondWithIdx(3).GetStereo(), expectedStereo)
 
-    fileN = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'test_data', 'stereochem.sdf')
-    suppl = Chem.SDMolSupplier(fileN, sanitize=False)
-    expected = (
-      ("R", Chem.BondStereo.STEREOZ),
-      ("R", Chem.BondStereo.STEREOE),
-      ("S", Chem.BondStereo.STEREOZ),
-      ("S", Chem.BondStereo.STEREOE),
-    )
-    for i, mol in enumerate(suppl):
-      cip, stereo = expected[i]
-      _stereoTester(mol, cip, stereo)
+    origVal = Chem.GetUseLegacyStereoPerception()
+    for useLegacy in (True, False):
+      Chem.SetUseLegacyStereoPerception(useLegacy)
+
+      fileN = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'test_data', 'stereochem.sdf')
+      suppl = Chem.SDMolSupplier(fileN, sanitize=False)
+      if useLegacy:
+        expected = (
+          (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.BondStereo.STEREOZ),
+          (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.BondStereo.STEREOE),
+          (Chem.ChiralType.CHI_TETRAHEDRAL_CCW, Chem.BondStereo.STEREOZ),
+          (Chem.ChiralType.CHI_TETRAHEDRAL_CCW, Chem.BondStereo.STEREOE),
+        )
+      else:
+        expected = (
+          (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.BondStereo.STEREOCIS),
+          (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.BondStereo.STEREOTRANS),
+          (Chem.ChiralType.CHI_TETRAHEDRAL_CCW, Chem.BondStereo.STEREOCIS),
+          (Chem.ChiralType.CHI_TETRAHEDRAL_CCW, Chem.BondStereo.STEREOTRANS),
+        )
+
+      for i, mol in enumerate(suppl):
+        cip, stereo = expected[i]
+        _stereoTester(mol, cip, stereo)
+    Chem.SetUseLegacyStereoPerception(origVal)
 
   def testGitHub2082(self):
     ctab = """
@@ -5471,12 +5596,17 @@ M  END
 
     sg = m.GetStereoGroups()
     self.assertEqual(len(sg), 2)
+    self.assertEqual(list(sg), [sg[i] for i in range(len(sg))])
     group1 = sg[1]
     self.assertEqual(group1.GetGroupType(), Chem.StereoGroupType.STEREO_OR)
     stereo_atoms = group1.GetAtoms()
     self.assertEqual(len(stereo_atoms), 2)
     # file is 1 indexed and says 5
     self.assertEqual(stereo_atoms[1].GetIdx(), 4)
+
+    # no bonds here:
+    stereo_bonds = group1.GetBonds()
+    self.assertEqual(len(stereo_bonds), 0)
 
     # make sure the atoms are connected to the parent molecule
     stereo_atoms[1].SetProp("foo", "bar")
@@ -5486,6 +5616,21 @@ M  END
     for at in stereo_atoms:
       at.SetProp("foo2", "bar2")
       self.assertTrue(m.GetAtomWithIdx(at.GetIdx()).HasProp("foo2"))
+
+  def testGetEnhancedStereoAtrop(self):
+
+    m = Chem.MolFromSmiles('Cc1cccc(O)c1-c1c(C)cccc1F |wU:7.7,&1:7|')
+
+    sg = m.GetStereoGroups()
+    self.assertEqual(len(sg), 1)
+    group1 = sg[0]
+    self.assertEqual(group1.GetGroupType(), Chem.StereoGroupType.STEREO_AND)
+    stereo_atoms = group1.GetAtoms()
+    self.assertEqual(len(stereo_atoms), 0)
+
+    stereo_bonds = group1.GetBonds()
+    self.assertEqual(len(stereo_bonds), 1)
+    self.assertEqual(stereo_bonds[0].GetIdx(), 7)
 
   def testEnhancedStereoPreservesMol(self):
     """
@@ -5519,6 +5664,41 @@ M  END
 
     # Can add new StereoGroups
     group1 = Chem.rdchem.CreateStereoGroup(Chem.rdchem.StereoGroupType.STEREO_OR, m2, [1])
+    m2.SetStereoGroups([group1])
+    self.assertEqual(len(m2.GetStereoGroups()), 1)
+
+    #test creation of bond-only stereogroup
+    m = Chem.MolFromSmiles('Cc1cccc(F)c1-c1c(C)cc([C@H](C)O)cc1Cl |wU:7.7|')
+    m2 = Chem.RWMol(m)
+
+    groups = m2.GetStereoGroups()
+    self.assertEqual(len(groups), 0)
+
+    #Creating new StereoGroup with no atoms or bonds should not be allowed
+    try:
+      group1 = Chem.rdchem.CreateStereoGroup(Chem.rdchem.StereoGroupType.STEREO_ABSOLUTE, m2, [],
+                                             [])
+    except ValueError:
+      ok = 1
+    else:
+      ok = 0
+    self.assertTrue(ok)
+
+    # Can add new bond-only StereoGroups
+    group1 = Chem.rdchem.CreateStereoGroup(Chem.rdchem.StereoGroupType.STEREO_ABSOLUTE, m2, [], [7])
+    m2.SetStereoGroups([group1])
+    self.assertEqual(len(m2.GetStereoGroups()), 1)
+
+    #test creation of bond&atom stereogroup
+    m = Chem.MolFromSmiles('Cc1cccc(F)c1-c1c(C)cc([C@H](C)O)cc1Cl |wU:7.7|')
+    m2 = Chem.RWMol(m)
+
+    groups = m2.GetStereoGroups()
+    self.assertEqual(len(groups), 0)
+
+    # Can add new atom&bond StereoGroup
+    group1 = Chem.rdchem.CreateStereoGroup(Chem.rdchem.StereoGroupType.STEREO_ABSOLUTE, m2, [13],
+                                           [7])
     m2.SetStereoGroups([group1])
     self.assertEqual(len(m2.GetStereoGroups()), 1)
 
@@ -6115,6 +6295,15 @@ H      0.635000    0.635000    0.635000
           self.assertEqual(order1, order3)
           self.assertEqual(order2, order4)
 
+  def testRankAtomsInFragmentsWithoutBonds(self):
+    mol = Chem.MolFromSmiles('ONCO')
+    order1 = list(Chem.CanonicalRankAtomsInFragment(mol, atomsToUse=range(0, 4), breakTies=False))
+    order2 = list(Chem.CanonicalRankAtoms(mol, breakTies=False))
+    self.assertNotEqual(order1[:4], order2[4:])
+    order3 = list(
+      Chem.CanonicalRankAtomsInFragment(mol, atomsToUse=range(0, 4), bondsToUse=(0, 1, 2),
+                                        breakTies=False))
+
   def testSetBondStereoFromDirections(self):
     m1 = Chem.MolFromMolBlock(
       '''
@@ -6281,6 +6470,11 @@ M  END
     self.assertEqual(m.GetNumAtoms(), 3)
     m = Chem.MolFromSmiles('F[H-]F', smips)
     ps.removeHigherDegrees = True
+    m = Chem.RemoveHs(m, ps)
+    self.assertEqual(m.GetNumAtoms(), 3)
+    m = Chem.MolFromSmiles('F[H-]F', smips)
+    ps.removeHigherDegrees = True
+    ps.removeHydrides = True
     m = Chem.RemoveHs(m, ps)
     self.assertEqual(m.GetNumAtoms(), 2)
 
@@ -6542,16 +6736,17 @@ M  END
     mol = Chem.MolFromSmiles('c1cc[nH]c1')
     nops = Chem.AdjustQueryParameters.NoAdjustments()
     nmol = Chem.AdjustQueryProperties(mol, nops)
-    self.assertEqual(Chem.MolToSmarts(nmol), "[#6]1:[#6]:[#6]:[#7H]:[#6]:1")
+    self.assertEqual(Chem.MolToSmarts(nmol), "[#6]1:[#6]:[#6]:[#7]:[#6]:1")
 
     nops.adjustConjugatedFiveRings = True
     nmol = Chem.AdjustQueryProperties(mol, nops)
-    self.assertEqual(Chem.MolToSmarts(nmol), "[#6]1-,=,:[#6]-,=,:[#6]-,=,:[#7H]-,=,:[#6]-,=,:1")
+    self.assertEqual(Chem.MolToSmarts(nmol), "[#6]1-,=,:[#6]-,=,:[#6]-,=,:[#7]-,=,:[#6]-,=,:1")
 
   def testFindPotentialStereo(self):
     mol = Chem.MolFromSmiles('C[C@H](F)C=CC')
     si = Chem.FindPotentialStereo(mol)
     self.assertEqual(len(si), 2)
+    self.assertEqual(list(si), [si[i] for i in range(len(si))])
     self.assertEqual(si[0].type, Chem.StereoType.Atom_Tetrahedral)
     self.assertEqual(si[0].specified, Chem.StereoSpecified.Specified)
     self.assertEqual(si[0].centeredOn, 1)
@@ -6561,8 +6756,7 @@ M  END
     self.assertEqual(si[1].specified, Chem.StereoSpecified.Unspecified)
     self.assertEqual(si[1].centeredOn, 3)
     self.assertEqual(si[1].descriptor, Chem.StereoDescriptor.NoValue)
-    self.assertEqual(list(si[1].controllingAtoms),
-                     [1, Chem.StereoInfo.NOATOM, 5, Chem.StereoInfo.NOATOM])
+    self.assertEqual(list(si[1].controllingAtoms), [1, Chem.Atom.NOATOM, 5, Chem.Atom.NOATOM])
 
   def testNewFindMolChiralCenters(self):
     mol = Chem.MolFromSmiles('C[C@H](F)C=CC(F)Cl')
@@ -6623,19 +6817,100 @@ M  END
 
     with open(fileN, 'rb') as inf:
       d = inf.read()
-    mol = Chem.MolFromSmiles("COc1cc2c(c(OC)c1OC)-c1ccc(OC)c(=O)cc1[C@@H](NC(C)=O)CC2")
+    mol = Chem.MolFromSmiles('COc1cc2c(c(OC)c1OC)-c1ccc(OC)c(=O)cc1[C@@H](NC(C)=O)CC2')
+    mol.SetProp('property', 'value')
     self.assertIsNotNone(mol)
     self.assertEqual(mol.GetNumAtoms(), 29)
 
-    nd = Chem.MolMetadataToPNGString(mol, d)
-    mol = Chem.MolFromPNGString(nd)
-    self.assertIsNotNone(mol)
-    self.assertEqual(mol.GetNumAtoms(), 29)
+    params = Chem.PNGMetadataParams()
+    params.propertyFlags = Chem.PropertyPickleOptions.AllProps
+    nd = Chem.MolMetadataToPNGString(mol, d, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertTrue(molFromPNG.HasProp('property'))
+    rdkit.Chem.rdDepictor.Compute2DCoords(mol)
+    self.assertEqual(mol.GetNumConformers(), 1)
 
-    nd = Chem.MolMetadataToPNGFile(mol, fileN)
-    mol = Chem.MolFromPNGString(nd)
-    self.assertIsNotNone(mol)
-    self.assertEqual(mol.GetNumAtoms(), 29)
+    nd = Chem.MolMetadataToPNGString(mol, d, includePkl=False)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 1)
+    self.assertFalse(molFromPNG.HasProp('property'))
+    params = Chem.PNGMetadataParams()
+    params.includePkl = True
+    params.propertyFlags = Chem.PropertyPickleOptions.AllProps
+    nd = Chem.MolMetadataToPNGString(mol, d, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 1)
+    self.assertTrue(molFromPNG.HasProp('property'))
+    params = Chem.PNGMetadataParams()
+    params.includePkl = False
+    params.cxSmilesFlags = Chem.CXSmilesFields.CX_ALL_BUT_COORDS
+    nd = Chem.MolMetadataToPNGString(mol, d, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 0)
+    self.assertFalse(molFromPNG.HasProp('property'))
+    params.includePkl = True
+    params.propertyFlags = Chem.PropertyPickleOptions.NoProps
+    nd = Chem.MolMetadataToPNGString(mol, d, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 1)
+    self.assertFalse(molFromPNG.HasProp('property'))
+    params.propertyFlags = Chem.PropertyPickleOptions.AllProps
+    nd = Chem.MolMetadataToPNGString(mol, d, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 1)
+    self.assertTrue(molFromPNG.HasProp('property'))
+
+    nd = Chem.MolMetadataToPNGFile(mol, fileN, includePkl=False)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 1)
+    self.assertFalse(molFromPNG.HasProp('property'))
+    params = Chem.PNGMetadataParams()
+    params.includePkl = True
+    params.propertyFlags = Chem.PropertyPickleOptions.AllProps
+    nd = Chem.MolMetadataToPNGFile(mol, fileN, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 1)
+    self.assertTrue(molFromPNG.HasProp('property'))
+    params = Chem.PNGMetadataParams()
+    params.includePkl = False
+    params.cxSmilesFlags = Chem.CXSmilesFields.CX_ALL_BUT_COORDS
+    nd = Chem.MolMetadataToPNGFile(mol, fileN, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 0)
+    self.assertFalse(molFromPNG.HasProp('property'))
+    params.includePkl = True
+    params.propertyFlags = Chem.PropertyPickleOptions.NoProps
+    nd = Chem.MolMetadataToPNGFile(mol, fileN, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 1)
+    self.assertFalse(molFromPNG.HasProp('property'))
+    params.propertyFlags = Chem.PropertyPickleOptions.AllProps
+    nd = Chem.MolMetadataToPNGFile(mol, fileN, params)
+    molFromPNG = Chem.MolFromPNGString(nd)
+    self.assertIsNotNone(molFromPNG)
+    self.assertEqual(molFromPNG.GetNumAtoms(), 29)
+    self.assertEqual(molFromPNG.GetNumConformers(), 1)
+    self.assertTrue(molFromPNG.HasProp('property'))
 
   @unittest.skipUnless(hasattr(Chem, 'MolFromPNGFile'), "RDKit not built with iostreams support")
   def testMolsFromPNG(self):
@@ -6655,6 +6930,7 @@ M  END
     with open(fileN, 'rb') as inf:
       d = inf.read()
     mol = Chem.MolFromPNGString(d)
+    self.assertIsNotNone(mol)
     nd = Chem.MolMetadataToPNGString(mol, d)
     vals = {'foo': '1', 'bar': '2'}
     nd = Chem.AddMetadataToPNGString(vals, nd)
@@ -6663,6 +6939,21 @@ M  END
     self.assertEqual(nvals['foo'], b'1')
     self.assertTrue('bar' in nvals)
     self.assertEqual(nvals['bar'], b'2')
+
+    with open(fileN, 'rb') as inf:
+      d = inf.read()
+    mol = Chem.MolFromPNGString(d)
+    self.assertIsNotNone(mol)
+    nd = Chem.MolMetadataToPNGString(mol, d)
+    nd = Chem.AddMetadataToPNGString(vals, nd)
+    vals2 = {'foo': '3', 'bar': '4'}
+    nd = Chem.AddMetadataToPNGString(vals2, nd)
+    nvals = Chem.MetadataFromPNGString(nd, asList=True)
+    self.assertEqual(len(nvals), 7)
+    self.assertEqual([k.split()[0] for k, _ in nvals],
+                     ['SMILES', 'rdkitPKL', 'SMILES', 'foo', 'bar', 'foo', 'bar'])
+    self.assertEqual([v.decode() for k, v in nvals if k == 'foo'], ['1', '3'])
+    self.assertEqual([v.decode() for k, v in nvals if k == 'bar'], ['2', '4'])
 
     nd = Chem.AddMetadataToPNGFile(vals, fileN)
     nvals = Chem.MetadataFromPNGString(nd)
@@ -6735,13 +7026,12 @@ M  END
 
     self.assertTrue((pos == pos2).all())
 
-
   def test_get_set_positions_stride(self):
     m = Chem.MolFromSmiles('CCC |(-1.29904,-0.25,;0,0.5,;1.29904,-0.25,)|')
     # to check stride walking in SetPositions
     # allocate a double size array, then slice every other element
     # numpy will mess with the striding to create the view onto the double size array
-    pos = np.zeros([6,3], np.double)[::2]
+    pos = np.zeros([6, 3], np.double)[::2]
     pos[0][1] = 1
     pos[0][2] = 2
     pos[1][0] = 3
@@ -6754,8 +7044,7 @@ M  END
     m.GetConformer(0).SetPositions(pos)
     pos2 = m.GetConformer(0).GetPositions()
 
-    self.assertTrue( (pos==pos2).all())
-
+    self.assertTrue((pos == pos2).all())
 
   def test_github3553(self):
     fileN = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'Wrap', 'test_data',
@@ -6959,6 +7248,24 @@ CAS<~>
     except Exception:
       pass
     self.assertEqual(rwmol.GetNumAtoms(), mol.GetNumAtoms())
+
+  def testRemoveHsInBatchEdit(self):
+    # Hs can't be removed while a batch edit is in progress
+    mol = Chem.AddHs(Chem.MolFromSmiles("C[C@H](N)O"))
+    rwmol = Chem.RWMol(mol)
+    rwmol.BeginBatchEdit()
+    rwmol.RemoveAtom(4)
+    with self.assertRaisesRegex(ValueError, "batch edit in progress"):
+      Chem.RemoveHs(rwmol)
+    with self.assertRaisesRegex(ValueError, "batch edit in progress"):
+      Chem.RemoveHs(rwmol, Chem.RemoveHsParameters())
+    with self.assertRaisesRegex(ValueError, "batch edit in progress"):
+      Chem.RemoveAllHs(rwmol)
+    with self.assertRaisesRegex(ValueError, "batch edit in progress"):
+      with Chem.RWMol(mol) as rwmol2:
+        Chem.RemoveHs(rwmol2)
+    rwmol.CommitBatchEdit()
+    self.assertEqual(Chem.MolToSmiles(Chem.RemoveHs(rwmol)), Chem.CanonSmiles("C[C@H](N)O"))
 
   def testGithub4138(self):
     m = Chem.MolFromSmiles('C1CCCO1')
@@ -7252,7 +7559,7 @@ CAS<~>
     smi = AllChem.ReactionToSmiles(rxn)
     self.assertEqual(
       smi,
-      "C=C1C[C@](C)(C(C)(C)C)CC(=C)/C1=C/c1cc(C)c(C)c(CCC)c1>>C=C1CC(C)(C(C)(C)C)CC(=C)C1=Cc1cc(C)c(Cl)c(C[C@H](C)Cl)c1"
+      "C=C1C[C@@](C)(C(C)(C)C)CC(=C)/C1=C\\c1cc(C)c(C)c(CCC)c1>>C=C1CC(C)(C(C)(C)C)CC(=C)C1=Cc1cc(C)c(Cl)c(C[C@H](C)Cl)c1"
     )
 
     Chem.SetUseLegacyStereoPerception(True)
@@ -7270,7 +7577,7 @@ CAS<~>
     smi = AllChem.ReactionToSmiles(rxn)
     self.assertEqual(
       smi,
-      "C=C1C[C@](C)(C(C)(C)C)CC(=C)/C1=C/c1cc(C)c(C)c(CCC)c1>>C=C1CC(C)(C(C)(C)C)CC(=C)C1=Cc1cc(C)c(Cl)c(C[C@H](C)Cl)c1"
+      "C=C1C[C@@](C)(C(C)(C)C)CC(=C)/C1=C\\c1cc(C)c(C)c(CCC)c1>>C=C1CC(C)(C(C)(C)C)CC(=C)C1=Cc1cc(C)c(Cl)c(C[C@H](C)Cl)c1"
     )
 
     rxn = AllChem.ReactionFromRxnFile(fileN, True, True, False)
@@ -7278,7 +7585,7 @@ CAS<~>
     smi = AllChem.ReactionToSmiles(rxn)
     self.assertEqual(
       smi,
-      "C=C1C[C@](C)(C(C)(C)C)CC(=C)/C1=C/c1cc(C)c(C)c(CCC)c1>>C=C1CC(C)(C(C)(C)C)CC(=C)C1=Cc1cc(C)c(Cl)c(C[C@H](C)Cl)c1"
+      "C=C1C[C@@](C)(C(C)(C)C)CC(=C)/C1=C\\c1cc(C)c(C)c(CCC)c1>>C=C1CC(C)(C(C)(C)C)CC(=C)C1=Cc1cc(C)c(Cl)c(C[C@H](C)Cl)c1"
     )
 
     Chem.SetUseLegacyStereoPerception(True)
@@ -7589,6 +7896,9 @@ CAS<~>
     self.assertEqual(mae, iomae[ctBlockStart:])
 
   def test3dChiralMolFile(self):
+    # FIX: these tests need to be made to work with the new stereochemistry perception
+    origVal = Chem.GetUseLegacyStereoPerception()
+    Chem.SetUseLegacyStereoPerception(True)
     fileN = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'FileParsers', 'test_data',
                          'Cubane.sdf')
     with open(fileN, 'r') as inF:
@@ -7632,7 +7942,13 @@ CAS<~>
     smi = Chem.MolToCXSmiles(m1)
     self.assertTrue(smi == inNoWedges)
 
+    Chem.SetUseLegacyStereoPerception(origVal)
+
   def test3dChiralMrvFile(self):
+    # FIX: these tests need to be made to work with the new stereochemistry perception
+    origVal = Chem.GetUseLegacyStereoPerception()
+    Chem.SetUseLegacyStereoPerception(True)
+
     fileN = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'MarvinParse', 'test_data',
                          'Cubane.mrv')
     with open(fileN, 'r') as inF:
@@ -7679,7 +7995,13 @@ CAS<~>
     smi = Chem.MolToCXSmiles(m1)
     self.assertTrue(smi == inNoWedges)
 
+    Chem.SetUseLegacyStereoPerception(origVal)
+
   def test3dChiralCxsmiles(self):
+    # FIX: these tests need to be made to work with the new stereochemistry perception
+    origVal = Chem.GetUseLegacyStereoPerception()
+    Chem.SetUseLegacyStereoPerception(True)
+
     fileN = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'SmilesParse', 'test_data',
                          'Cubane.cxsmi')
     with open(fileN, 'r') as inF:
@@ -7703,20 +8025,20 @@ CAS<~>
 
     m1 = Chem.MolFromSmiles(inD, ps)
     self.assertTrue(m1 is not None)
-    self.assertTrue(m1.GetNumAtoms() == 16)
+    self.assertEqual(m1.GetNumAtoms(), 16)
     smi = Chem.MolToCXSmiles(m1)
     sys.stdout.flush()
-    self.assertTrue(smi == inWedges)
+    self.assertEqual(smi, inWedges)
 
     m1 = Chem.MolFromSmiles(inD, ps)
     Chem.RemoveNonExplicit3DChirality(m1)
 
     self.assertTrue(m1 is not None)
-    self.assertTrue(m1.GetNumAtoms() == 16)
+    self.assertEqual(m1.GetNumAtoms(), 16)
     smi = Chem.MolToCXSmiles(m1)
-    print('inWedges: ', inNoWedges)
+    self.assertEqual(smi, inNoWedges)
 
-    self.assertTrue(smi == inNoWedges)
+    Chem.SetUseLegacyStereoPerception(origVal)
 
   def testReapplyMolBlockWedging(self):
     fileN = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'MarvinParse', 'test_data',
@@ -7845,6 +8167,69 @@ M  END
       smi ==
       'CC1=C(n2cccc2[C@H](C)Cl)C(C)CCC1 |(2.679,0.4142,;1.3509,1.181,;0.0229,0.4141,;0.0229,-1.1195,;1.2645,-2.0302,;0.7901,-3.4813,;-0.7446,-3.4813,;-1.219,-2.0302,;-2.679,-1.5609,;-3.0039,-0.0556,;-3.8202,-2.595,;-1.3054,1.1809,;-2.6335,0.4141,;-1.3054,2.7145,;0.0229,3.4813,;1.3509,2.7146,),wD:8.9,2.11,a:2,&1:8|'
     )
+
+  def testEnhancedStereoExceedsLimit(self):
+    m = Chem.MolFromSmiles(
+      'C[C@H]1CC[C@]2(NC1)O[C@H]1C[C@H]3[C@H]4CC=C5C[C@H](O[C@H]6O[C@H](CO)[C@H](O[C@H]7O[C@H](C)[C@H](O)[C@H](O)[C@H]7O)[C@H](O)[C@H]6O[C@H]6O[C@H](C)[C@H](O)[C@H](O)[C@H]6O)CC[C@]5(C)[C@H]4CC[C@]3(C)[C@H]1[C@H]2C |&1:1,&2:4,&3:8,&4:10,&5:11,&6:16,&7:18,&8:20,&9:23,&10:25,&11:27,&12:29,&13:31,&14:33,&15:35,&16:37,&17:39,&18:41,&19:43,&20:45,&21:47,&22:51,&23:53,&24:56,&25:58,&26:59|'
+    )
+    self.assertTrue(m is not None)
+    self.assertTrue(m.GetNumAtoms() == 61)
+
+    m2 = Chem.MolFromSmiles(
+      'C[C@@H]1CC[C@]2(NC1)O[C@H]1C[C@H]3[C@H]4CC=C5C[C@H](O[C@H]6O[C@H](CO)[C@H](O[C@H]7O[C@H](C)[C@H](O)[C@H](O)[C@H]7O)[C@H](O)[C@H]6O[C@H]6O[C@H](C)[C@H](O)[C@H](O)[C@H]6O)CC[C@]5(C)[C@H]4CC[C@]3(C)[C@H]1[C@H]2C |&1:1,&2:4,&3:8,&4:10,&5:11,&6:16,&7:18,&8:20,&9:23,&10:25,&11:27,&12:29,&13:31,&14:33,&15:35,&16:37,&17:39,&18:41,&19:43,&20:45,&21:47,&22:51,&23:53,&24:56,&25:58,&26:59|'
+    )
+    self.assertTrue(m2 is not None)
+    self.assertTrue(m2.GetNumAtoms() == 61)
+
+    sys.stdout.flush()
+    flags = Chem.CXSmilesFields.CX_COORDS | \
+                        Chem.CXSmilesFields.CX_MOLFILE_VALUES | \
+                        Chem.CXSmilesFields.CX_ATOM_PROPS | \
+                        Chem.CXSmilesFields.CX_BOND_CFG | \
+                        Chem.CXSmilesFields.CX_ENHANCEDSTEREO
+
+    ps = Chem.SmilesWriteParams()
+    ps.canonical = True
+
+    m = Chem.CanonicalizeStereoGroups(m, Chem.StereoGroupAbsOptions.OnlyIncludeWhenOtherGroupsExist,
+                                      16)
+    smi = Chem.MolToCXSmiles(m, ps, flags, Chem.RestoreBondDirOption.RestoreBondDirOptionTrue)
+    smi2 = Chem.MolToCXSmiles(m2, ps, flags, Chem.RestoreBondDirOption.RestoreBondDirOptionTrue)
+    self.assertTrue(smi == smi2)
+
+  def testEnhancedStereoDoesNotExceedsLimit(self):
+    m = Chem.MolFromSmiles(
+      'C[C@H]1CC[C@]2(NC1)O[C@H]1C[C@H]3[C@H]4CC=C5C[C@H](O[C@H]6O[C@H](CO)[C@H](O[C@H]7O[C@H](C)[C@H](O)[C@H](O)[C@H]7O)[C@H](O)[C@H]6O[C@H]6O[C@H](C)[C@H](O)[C@H](O)[C@H]6O)CC[C@]5(C)[C@H]4CC[C@]3(C)[C@H]1[C@H]2C |&1:1,&2:4,&3:8,&4:10,&5:11,&6:16,&7:18,&8:20,&9:23,&10:25,&11:27,&12:29|'
+    )
+    self.assertTrue(m is not None)
+    self.assertTrue(m.GetNumAtoms() == 61)
+
+    m2 = Chem.MolFromSmiles(
+      'C[C@@H]1CC[C@]2(NC1)O[C@H]1C[C@H]3[C@H]4CC=C5C[C@H](O[C@H]6O[C@H](CO)[C@H](O[C@H]7O[C@H](C)[C@H](O)[C@H](O)[C@H]7O)[C@H](O)[C@H]6O[C@H]6O[C@H](C)[C@H](O)[C@H](O)[C@H]6O)CC[C@]5(C)[C@H]4CC[C@]3(C)[C@H]1[C@H]2C |&1:1,&2:4,&3:8,&4:10,&5:11,&6:16,&7:18,&8:20,&9:23,&10:25,&11:27,&12:29|'
+    )
+    self.assertTrue(m2 is not None)
+    self.assertTrue(m2.GetNumAtoms() == 61)
+
+    sys.stdout.flush()
+    flags = Chem.CXSmilesFields.CX_COORDS | \
+                        Chem.CXSmilesFields.CX_MOLFILE_VALUES | \
+                        Chem.CXSmilesFields.CX_ATOM_PROPS | \
+                        Chem.CXSmilesFields.CX_BOND_CFG | \
+                        Chem.CXSmilesFields.CX_ENHANCEDSTEREO
+
+    ps = Chem.SmilesWriteParams()
+    ps.canonical = True
+
+    m = Chem.CanonicalizeStereoGroups(m, Chem.StereoGroupAbsOptions.OnlyIncludeWhenOtherGroupsExist,
+                                      16)
+    # m2 = Chem.CanonicalizeStereoGroups(m2)
+    smi = Chem.MolToCXSmiles(m, ps, flags, Chem.RestoreBondDirOption.RestoreBondDirOptionTrue)
+    smi2 = Chem.MolToCXSmiles(m2, ps, flags, Chem.RestoreBondDirOption.RestoreBondDirOptionTrue)
+    self.assertTrue(smi != smi2)
+
+    m2 = Chem.CanonicalizeStereoGroups(m2)
+    smi2 = Chem.MolToCXSmiles(m, ps, flags, Chem.RestoreBondDirOption.RestoreBondDirOptionTrue)
+    self.assertTrue(smi == smi2)
 
   def test_picklingWithAddedAttribs(self):
     m = Chem.MolFromSmiles("C")
@@ -8039,8 +8424,9 @@ M  END
                           'ferrocene.mol')
     femol = Chem.MolFromMolFile(fefile)
     newfemol = Chem.rdmolops.HapticBondsToDative(femol)
-    self.assertEqual(Chem.MolToSmiles(newfemol),
-                     'c12->[Fe+2]3456789(<-c1c->3[cH-]->4c->52)<-c1c->6c->7[cH-]->8c->91')
+    self.assertEqual(
+      Chem.MolToSmiles(newfemol),
+      '[cH]12->[Fe+2]3456789(<-[cH]1[cH]->3[cH-]->4[cH]->52)<-[cH]1[cH]->6[cH]->7[cH-]->8[cH]->91')
 
   def test_DativeBondsToHaptic(self):
     fefile = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'MolStandardize', 'test_data',
@@ -8148,6 +8534,27 @@ M  END
     Chem.CollapseAttachmentPoints(mol, markedOnly=False)
     self.assertEqual(mol.GetNumAtoms(), 2)
 
+  def testIsMarkedAttachmentPoint(self):
+    mol = Chem.MolFromSmiles("CC")
+    mol.GetAtomWithIdx(1).SetIntProp("molAttchpt", 1)
+    Chem.ExpandAttachmentPoints(mol)
+    attachment = mol.GetAtomWithIdx(2)
+    self.assertTrue(Chem.IsMarkedAttachmentPoint(attachment))
+
+    bond = mol.GetBondBetweenAtoms(1, 2)
+    bond.SetBondDir(Chem.BondDir.BEGINWEDGE)
+    self.assertTrue(Chem.IsMarkedAttachmentPoint(attachment))
+    self.assertFalse(Chem.IsMarkedAttachmentPoint(mol.GetAtomWithIdx(0)))
+
+    legacy = Chem.MolFromSmiles("*C |$_AP37;$|")
+    self.assertEqual(Chem.ATTACHMENT_POINT_LABEL_PREFIX, "_AP")
+    self.assertEqual(
+      Chem.GetAttachmentPointLabelNumber(legacy.GetAtomWithIdx(0)), 37)
+    self.assertTrue(Chem.IsMarkedAttachmentPoint(legacy.GetAtomWithIdx(0)))
+    Chem.CollapseAttachmentPoints(legacy)
+    self.assertEqual(legacy.GetNumAtoms(), 1)
+    self.assertEqual(legacy.GetAtomWithIdx(0).GetIntProp("molAttchpt"), 1)
+
   def testAddStereoAnnotations(self):
     mol = Chem.MolFromSmiles(
       "C[C@@H]1N[C@H](C)[C@@H]([C@H](C)[C@@H]1C)C1[C@@H](C)O[C@@H](C)[C@@H](C)[C@H]1C/C=C/C |a:5,o1:1,8,o2:14,16,&1:11,18,&2:3,6,r|"
@@ -8222,10 +8629,10 @@ M  END
     self.assertIsNotNone(mol)
     ps = Chem.SmilesWriteParams()
     sma = Chem.MolToSmarts(mol, ps)
-    self.assertEqual(sma, '[#7H3]->[Fe]-[#7]')
+    self.assertEqual(sma, '[#7]->[Fe]-[#7]')
     ps.includeDativeBonds = False
     sma = Chem.MolToSmarts(mol, ps)
-    self.assertEqual(sma, '[#7H3]-[Fe]-[#7]')
+    self.assertEqual(sma, '[#7]-[Fe]-[#7]')
 
   def testMolToV2KMolBlock(self):
     mol = Chem.MolFromSmiles('[NH3]->[Fe]')
@@ -8296,6 +8703,119 @@ M  END
         getattr(m, func)(None, val)
       except Exception as e:
         assert "Python argument types" in str(e), f"{func}: {str(e)}"
+
+  def testGithub8467(self):
+    m = Chem.MolFromSmiles('C[C@H](F)Cl |&1:1|')
+    self.assertIsNotNone(m)
+    self.assertEqual(len(m.GetStereoGroups()), 1)
+    m.GetAtomWithIdx(1).SetChiralTag(Chem.CHI_UNSPECIFIED)
+    Chem.CleanupStereoGroups(m)
+    self.assertEqual(len(m.GetStereoGroups()), 0)
+
+  def testClearPropertyCache(self):
+    m = Chem.MolFromSmiles("CC")
+    self.assertFalse(m.NeedsUpdatePropertyCache())
+    for atom in m.GetAtoms():
+      self.assertFalse(atom.NeedsUpdatePropertyCache())
+    m.ClearPropertyCache()
+    self.assertTrue(m.NeedsUpdatePropertyCache())
+    for atom in m.GetAtoms():
+      self.assertTrue(atom.NeedsUpdatePropertyCache())
+
+  def testGithub8877(self):
+    m = Chem.MolFromSmarts('CC')
+    self.assertRaises(ValueError, lambda: m.GetAtomWithIdx(0).SetQuery(None))
+    self.assertRaises(ValueError, lambda: m.GetAtomWithIdx(0).ExpandQuery(None))
+    self.assertRaises(ValueError, lambda: m.GetBondWithIdx(0).SetQuery(None))
+    self.assertRaises(ValueError, lambda: m.GetBondWithIdx(0).ExpandQuery(None))
+
+  def testBondChiralityInversion(self):
+    mol1 = Chem.MolFromSmiles("Cc1cccc(F)c1-c1c(C)cccc1Cl |wU:7.7,&1:7|")
+    mol2 = Chem.MolFromSmiles("Cc1cccc(F)c1-c1c(C)cccc1Cl |wU:7.6,&1:7|")
+    self.assertNotEqual(mol1.GetBonds()[7].GetStereo(), mol2.GetBonds()[7].GetStereo())
+    mol1.GetBonds()[7].InvertChirality()
+    self.assertEqual(mol1.GetBonds()[7].GetStereo(), mol2.GetBonds()[7].GetStereo())
+
+  def testVerifyWedges(self):
+    rdbase = os.environ['RDBASE']
+    filename = os.path.join(rdbase,
+                            'Code/GraphMol/FileParsers/test_data/wedgeTests/StereoGroupError.mol')
+    m = Chem.MolFromMolFile(filename)
+    self.assertIsNotNone(m)
+    Chem.ReapplyMolBlockWedging(m)
+    numWedges = sum(1 for b in m.GetBonds()
+                    if b.GetBondDir() in (Chem.BondDir.BEGINWEDGE, Chem.BondDir.BEGINDASH))
+    self.assertEqual(numWedges, 2)
+
+    Chem.ReapplyMolBlockWedging(m, verify=True)
+    numWedges = sum(1 for b in m.GetBonds()
+                    if b.GetBondDir() in (Chem.BondDir.BEGINWEDGE, Chem.BondDir.BEGINDASH))
+    self.assertEqual(numWedges, 1)
+
+  def testGithub9101(self):
+    fileN = os.path.join(RDConfig.RDBaseDir, 'Code', 'GraphMol', 'FileParsers', 'test_data',
+                         'rdkit_chunk_boundary_bug.sdf')
+    sdSup = Chem.SDMolSupplier(fileN)
+    mols = list(sdSup)
+    self.assertEqual(len(mols[0].GetPropsAsDict()["comment"]), 65369)
+    self.assertTrue(mols[1] != None)
+
+  def testGithub9125(self):
+    m1 = Chem.MolFromSmiles('c1ncc(C)nc1')
+    Chem.Kekulize(m1)
+    self.assertEqual(m1.GetBondBetweenAtoms(3, 5).GetBondType(), Chem.BondType.DOUBLE)
+
+    m1 = Chem.MolFromSmiles('c1ncc(C)nc1')
+    Chem.Kekulize(m1, canonical=False)
+    self.assertEqual(m1.GetBondBetweenAtoms(3, 5).GetBondType(), Chem.BondType.SINGLE)
+
+  def testLegacyRingFinding(self):
+    origVal = Chem.GetUseLegacyRingFinding()
+    try:
+      Chem.SetUseLegacyRingFinding(False)
+      m1 = Chem.MolFromSmiles('C1(CC3)CCC3CC(CC3)CCC3CC(CC3)CCC3C(CC3)CCC3CC(CC3)CCC3CC(CC3)CCC3C1')
+      self.assertEqual(m1.GetRingInfo().NumRings(), 70)
+
+      Chem.SetUseLegacyRingFinding(True)
+      m1 = Chem.MolFromSmiles('C1(CC3)CCC3CC(CC3)CCC3CC(CC3)CCC3C(CC3)CCC3CC(CC3)CCC3CC(CC3)CCC3C1')
+      self.assertEqual(m1.GetRingInfo().NumRings(), 24)
+    finally:
+      Chem.SetUseLegacyRingFinding(origVal)
+
+    m1 = Chem.MolFromSmiles('C1(CC3)CCC3CC(CC3)CCC3CC(CC3)CCC3C(CC3)CCC3CC(CC3)CCC3CC(CC3)CCC3C1')
+    rings = Chem.GetSymmSSSR(m1, algorithm=Chem.SymmetrizeSSSRAlgorithm.LEGACY)
+    self.assertEqual(len(rings), 24)
+    rings = Chem.GetSymmSSSR(m1, algorithm=Chem.SymmetrizeSSSRAlgorithm.RDL)
+    self.assertEqual(len(rings), 70)
+
+  def testSupplierRejectsObjectWithoutRead(self):
+    for bad in (42, object()):
+      with self.subTest(arg=type(bad).__name__):
+        with self.assertRaisesRegex(ValueError, "has no 'read' attribute"):
+          Chem.ForwardSDMolSupplier(bad)
+
+  def testBridgeheads(self):
+    m = Chem.MolFromSmiles('C1CC2CCC1C2')
+    bridgehead_atoms = Chem.FindBridgeheadAtoms(m)
+    self.assertEqual(len(bridgehead_atoms), 2)
+    self.assertEqual(list(bridgehead_atoms), [2, 5])
+    bridgeheads = Chem.FindBridgeheads(m)
+    self.assertEqual(len(bridgeheads), 1)
+    self.assertEqual(bridgeheads[0].atom1, 2)
+    self.assertEqual(bridgeheads[0].atom2, 5)
+    self.assertEqual(list(bridgeheads[0].ring1), [0, 1, 2, 6, 5])
+    self.assertEqual(list(bridgeheads[0].ring2), [2, 3, 4, 5, 6])
+
+  def testRWMolFromPickleKeepsProperties(self):
+    m = Chem.MolFromSmiles('CC')
+    m.SetIntProp('molProp', 42)
+    m.GetAtomWithIdx(0).SetIntProp('atomProp', 7)
+    flags = Chem.PropertyPickleOptions.AllProps
+    pkl = m.ToBinary(flags)
+    for cls in (Chem.Mol, Chem.RWMol):
+      unpickled = cls(pkl, flags)
+      self.assertEqual(unpickled.GetIntProp('molProp'), 42)
+      self.assertEqual(unpickled.GetAtomWithIdx(0).GetIntProp('atomProp'), 7)
 
 
 if __name__ == '__main__':

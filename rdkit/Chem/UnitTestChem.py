@@ -1,4 +1,4 @@
-#  Copyright (C) 2001-2021  greg Landrum
+#  Copyright (C) 2001-2026 Greg Landrum and other rdkit Contributors
 #
 #   @@ All Rights Reserved @@
 #  This file is part of the RDKit.
@@ -14,7 +14,6 @@ import pickle
 import unittest
 
 from rdkit import Chem, RDConfig
-
 
 class TestCase(unittest.TestCase):
 
@@ -171,15 +170,14 @@ class TestCase(unittest.TestCase):
         print("-------")
     self.assertEqual(smis1, smis2)
 
-  def testGithub4144(self):
-    """ github4144: EnumerateStereiosomers clearing ring info """
-    from rdkit.Chem import EnumerateStereoisomers
-    m = Chem.MolFromSmiles('CSCc1cnc(C=Nn2c(C)nc3sc4c(c3c2=O)CCCCC4)s1')
-    sssr = [list(x) for x in Chem.GetSymmSSSR(m)]
-    sms = EnumerateStereoisomers.EnumerateStereoisomers(m)
-    for sm in sms:
-      sssr2 = [list(x) for x in Chem.GetSymmSSSR(sm)]
-      self.assertEqual(sssr, sssr2)
+  def testMultiConfMolFromSDF(self):
+    sdf = os.path.join(RDConfig.RDCodeDir, "Chem", "test_data", "cis.sdf")
+    mol = Chem.MultiConfMolFromSDF(sdf)
+    self.assertEqual(mol.GetNumConformers(), 1)
+
+    sdf = os.path.join(RDConfig.RDCodeDir, "Chem", "test_data", "biaryl.sdf")
+    mol = Chem.MultiConfMolFromSDF(sdf)
+    self.assertEqual(mol.GetNumConformers(), 3)
 
 
 if __name__ == '__main__':

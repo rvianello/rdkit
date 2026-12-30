@@ -19,25 +19,32 @@ namespace python = boost::python;
 
 namespace {
 using namespace RDKit;
+python::tuple spanToTuple(std::span<const int> values) {
+  python::list result;
+  for (const auto value : values) {
+    result.append(value);
+  }
+  return python::tuple(result);
+}
 python::object atomRings(const RingInfo *self) {
   python::list res;
-  for (const auto &ring : self->atomRings()) {
-    res.append(python::tuple(ring));
+  for (const auto ring : self->atomRings()) {
+    res.append(spanToTuple(ring));
   }
   return python::tuple(res);
 }
 python::object bondRings(const RingInfo *self) {
   python::list res;
-  for (const auto &ring : self->bondRings()) {
-    res.append(python::tuple(ring));
+  for (const auto ring : self->bondRings()) {
+    res.append(spanToTuple(ring));
   }
   return python::tuple(res);
 }
 python::object atomMembers(const RingInfo *self, unsigned int idx) {
-  return python::tuple(self->atomMembers(idx));
+  return spanToTuple(self->atomMembers(idx));
 }
 python::object bondMembers(const RingInfo *self, unsigned int idx) {
-  return python::tuple(self->bondMembers(idx));
+  return spanToTuple(self->bondMembers(idx));
 }
 python::object atomRingSizes(const RingInfo *self, unsigned int idx) {
   return python::tuple(self->atomRingSizes(idx));
@@ -46,7 +53,6 @@ python::object bondRingSizes(const RingInfo *self, unsigned int idx) {
   return python::tuple(self->bondRingSizes(idx));
 }
 
-#ifdef RDK_USE_URF
 python::object atomRingFamilies(const RingInfo *self) {
   python::list res;
   for (const auto &ring : self->atomRingFamilies()) {
@@ -61,12 +67,10 @@ python::object bondRingFamilies(const RingInfo *self) {
   }
   return python::tuple(res);
 }
-#endif
 
 void addRing(RingInfo *self, python::object atomRing, python::object bondRing) {
-  unsigned int nAts = python::extract<unsigned int>(atomRing.attr("__len__")());
-  unsigned int nBnds =
-      python::extract<unsigned int>(bondRing.attr("__len__")());
+  unsigned int nAts = boost::python::len(atomRing);
+  unsigned int nBnds = boost::python::len(bondRing);
   if (nAts != nBnds) {
     throw_value_error("list sizes must match");
   }
@@ -122,7 +126,6 @@ struct ringinfo_wrapper {
         .def("BondMembers", bondMembers, python::args("self", "idx"))
         .def("AtomRingSizes", atomRingSizes, python::args("self", "idx"))
         .def("BondRingSizes", bondRingSizes, python::args("self", "idx"))
-#ifdef RDK_USE_URF
         .def("NumRingFamilies", &RingInfo::numRingFamilies,
              python::args("self"))
         .def("NumRelevantCycles", &RingInfo::numRelevantCycles,
@@ -131,7 +134,6 @@ struct ringinfo_wrapper {
         .def("BondRingFamilies", bondRingFamilies, python::args("self"))
         .def("AreRingFamiliesInitialized",
              &RingInfo::areRingFamiliesInitialized, python::args("self"))
-#endif
         .def("AddRing", addRing,
              (python::arg("self"), python::arg("atomIds"),
               python::arg("bondIds")),

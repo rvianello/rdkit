@@ -72,16 +72,17 @@
 #define yynerrs         yysmarts_nerrs
 
 /* First part of user prologue.  */
-#line 1 "smarts.yy"
 
 
   //
-  //  Copyright (C) 2003-2022 Greg Landrum and other RDKit contributors
+  //  Copyright (C) 2003-2025 Greg Landrum and other RDKit contributors
   //
   //   @@ All Rights Reserved  @@
   //
 #include <cstring>
-#include <iostream>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <GraphMol/RDKitBase.h>
@@ -93,8 +94,7 @@
 #define YYDEBUG 1
 #include "smarts.tab.hpp"
 
-
-extern int yysmarts_lex(YYSTYPE *,void *, int &);
+extern int yysmarts_lex(YYSTYPE *,void *, int &, unsigned int&);
 
 using namespace RDKit;
 namespace {
@@ -107,33 +107,91 @@ namespace {
   molList->clear();
   molList->resize(0);
  }
+  const std::uint64_t SMARTS_H_MASK = 0x1;
+  const std::uint64_t SMARTS_CHARGE_MASK = 0x2;
+
+  void atom_expr_and_point_query(QueryAtom *atom_expr, QueryAtom *point_query) {
+    atom_expr->expandQuery(point_query->getQuery()->copy(), Queries::COMPOSITE_AND, true);
+    if (atom_expr->getChiralTag() == Atom::CHI_UNSPECIFIED) {
+      atom_expr->setChiralTag(point_query->getChiralTag());
+      int perm;
+      if (point_query->getPropIfPresent(common_properties::_chiralPermutation, perm)) {
+        atom_expr->setProp(common_properties::_chiralPermutation, perm);
+      }
+    }
+    if (point_query->getFlags() & SMARTS_H_MASK) {
+      if (!(atom_expr->getFlags() & SMARTS_H_MASK)) {
+        atom_expr->setNumExplicitHs(point_query->getNumExplicitHs());
+        atom_expr->setNoImplicit(true);
+        atom_expr->getFlags() |= SMARTS_H_MASK;
+      } else if (atom_expr->getNumExplicitHs() != point_query->getNumExplicitHs()) {
+        // conflicting queries...
+        atom_expr->setNumExplicitHs(0);
+        atom_expr->setNoImplicit(true);
+      }
+    }
+    if (point_query->getFlags() & SMARTS_CHARGE_MASK) {
+      if (!(atom_expr->getFlags() & SMARTS_CHARGE_MASK)) {
+        atom_expr->setFormalCharge(point_query->getFormalCharge());
+        atom_expr->getFlags() |= SMARTS_CHARGE_MASK;
+      } else if (atom_expr->getFormalCharge() != point_query->getFormalCharge()) {
+        // conflicting queries...
+        atom_expr->setFormalCharge(0);
+      }
+    }
+  }
+
 }
 void
 yysmarts_error( const char *input,
                 std::vector<RDKit::RWMol *> *ms,
                 RDKit::Atom* &,
                 RDKit::Bond* &,
-                unsigned int &,unsigned int &,
-                std::list<unsigned int> *,
-		void *,int , const char *msg  )
+                unsigned int &,
+                unsigned int &,
+                std::vector<std::pair<unsigned int, unsigned int>>&,
+                void *,
+                int,
+                unsigned int bad_token_position,
+                const char *msg  )
 {
   yyErrorCleanup(ms);
-  BOOST_LOG(rdErrorLog) << "SMARTS Parse Error: " << msg << " while parsing: " << input << std::endl;
+  SmilesParseOps::detail::printSyntaxErrorMessage(input,
+                                                  msg,
+                                                  bad_token_position,
+                                                  "SMARTS");
 }
 
 void
 yysmarts_error( const char *input,
                 std::vector<RDKit::RWMol *> *ms,
-                std::list<unsigned int> *,
-		void *,int, const char * msg )
+                std::vector<std::pair<unsigned int, unsigned int>>&,
+                void *,
+                int,
+                unsigned int bad_token_position,
+                const char * msg )
 {
   yyErrorCleanup(ms);
-  BOOST_LOG(rdErrorLog) << "SMARTS Parse Error: " << msg << " while parsing: " << input << std::endl;
+  SmilesParseOps::detail::printSyntaxErrorMessage(input,
+                                                  msg,
+                                                  bad_token_position,
+                                                  "SMARTS");
+}
+
+void
+yysmarts_error( const char *input,
+                std::vector<RDKit::RWMol *> *ms,
+                unsigned int bad_token_position, const char * msg )
+{
+  yyErrorCleanup(ms);
+  SmilesParseOps::detail::printSyntaxErrorMessage(input,
+                                                  msg,
+                                                  bad_token_position,
+                                                  "SMARTS");
 }
 
 
 
-#line 136 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
 
 # ifndef YY_CAST
 #  ifdef __cplusplus
@@ -172,59 +230,62 @@ enum yysymbol_kind_t
   YYSYMBOL_ATOM_TOKEN = 8,                 /* ATOM_TOKEN  */
   YYSYMBOL_SIMPLE_ATOM_QUERY_TOKEN = 9,    /* SIMPLE_ATOM_QUERY_TOKEN  */
   YYSYMBOL_COMPLEX_ATOM_QUERY_TOKEN = 10,  /* COMPLEX_ATOM_QUERY_TOKEN  */
-  YYSYMBOL_RINGSIZE_ATOM_QUERY_TOKEN = 11, /* RINGSIZE_ATOM_QUERY_TOKEN  */
-  YYSYMBOL_RINGBOND_ATOM_QUERY_TOKEN = 12, /* RINGBOND_ATOM_QUERY_TOKEN  */
-  YYSYMBOL_IMPLICIT_H_ATOM_QUERY_TOKEN = 13, /* IMPLICIT_H_ATOM_QUERY_TOKEN  */
-  YYSYMBOL_HYB_TOKEN = 14,                 /* HYB_TOKEN  */
-  YYSYMBOL_HETERONEIGHBOR_ATOM_QUERY_TOKEN = 15, /* HETERONEIGHBOR_ATOM_QUERY_TOKEN  */
-  YYSYMBOL_ALIPHATIC = 16,                 /* ALIPHATIC  */
-  YYSYMBOL_ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN = 17, /* ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN  */
-  YYSYMBOL_ZERO_TOKEN = 18,                /* ZERO_TOKEN  */
-  YYSYMBOL_NONZERO_DIGIT_TOKEN = 19,       /* NONZERO_DIGIT_TOKEN  */
-  YYSYMBOL_GROUP_OPEN_TOKEN = 20,          /* GROUP_OPEN_TOKEN  */
-  YYSYMBOL_GROUP_CLOSE_TOKEN = 21,         /* GROUP_CLOSE_TOKEN  */
-  YYSYMBOL_SEPARATOR_TOKEN = 22,           /* SEPARATOR_TOKEN  */
-  YYSYMBOL_RANGE_OPEN_TOKEN = 23,          /* RANGE_OPEN_TOKEN  */
-  YYSYMBOL_RANGE_CLOSE_TOKEN = 24,         /* RANGE_CLOSE_TOKEN  */
-  YYSYMBOL_HASH_TOKEN = 25,                /* HASH_TOKEN  */
-  YYSYMBOL_MINUS_TOKEN = 26,               /* MINUS_TOKEN  */
-  YYSYMBOL_PLUS_TOKEN = 27,                /* PLUS_TOKEN  */
-  YYSYMBOL_H_TOKEN = 28,                   /* H_TOKEN  */
-  YYSYMBOL_AT_TOKEN = 29,                  /* AT_TOKEN  */
-  YYSYMBOL_PERCENT_TOKEN = 30,             /* PERCENT_TOKEN  */
-  YYSYMBOL_ATOM_OPEN_TOKEN = 31,           /* ATOM_OPEN_TOKEN  */
-  YYSYMBOL_ATOM_CLOSE_TOKEN = 32,          /* ATOM_CLOSE_TOKEN  */
-  YYSYMBOL_NOT_TOKEN = 33,                 /* NOT_TOKEN  */
-  YYSYMBOL_AND_TOKEN = 34,                 /* AND_TOKEN  */
-  YYSYMBOL_OR_TOKEN = 35,                  /* OR_TOKEN  */
-  YYSYMBOL_SEMI_TOKEN = 36,                /* SEMI_TOKEN  */
-  YYSYMBOL_BEGIN_RECURSE = 37,             /* BEGIN_RECURSE  */
-  YYSYMBOL_END_RECURSE = 38,               /* END_RECURSE  */
-  YYSYMBOL_COLON_TOKEN = 39,               /* COLON_TOKEN  */
-  YYSYMBOL_UNDERSCORE_TOKEN = 40,          /* UNDERSCORE_TOKEN  */
-  YYSYMBOL_BOND_TOKEN = 41,                /* BOND_TOKEN  */
-  YYSYMBOL_CHI_CLASS_TOKEN = 42,           /* CHI_CLASS_TOKEN  */
-  YYSYMBOL_EOS_TOKEN = 43,                 /* EOS_TOKEN  */
-  YYSYMBOL_YYACCEPT = 44,                  /* $accept  */
-  YYSYMBOL_meta_start = 45,                /* meta_start  */
-  YYSYMBOL_bad_atom_def = 46,              /* bad_atom_def  */
-  YYSYMBOL_mol = 47,                       /* mol  */
-  YYSYMBOL_atomd = 48,                     /* atomd  */
-  YYSYMBOL_hydrogen_atom = 49,             /* hydrogen_atom  */
-  YYSYMBOL_atom_expr = 50,                 /* atom_expr  */
-  YYSYMBOL_point_query = 51,               /* point_query  */
-  YYSYMBOL_recursive_query = 52,           /* recursive_query  */
-  YYSYMBOL_atom_query = 53,                /* atom_query  */
-  YYSYMBOL_possible_range_query = 54,      /* possible_range_query  */
-  YYSYMBOL_simple_atom = 55,               /* simple_atom  */
-  YYSYMBOL_bond_expr = 56,                 /* bond_expr  */
-  YYSYMBOL_bond_query = 57,                /* bond_query  */
-  YYSYMBOL_bondd = 58,                     /* bondd  */
-  YYSYMBOL_charge_spec = 59,               /* charge_spec  */
-  YYSYMBOL_ring_number = 60,               /* ring_number  */
-  YYSYMBOL_number = 61,                    /* number  */
-  YYSYMBOL_nonzero_number = 62,            /* nonzero_number  */
-  YYSYMBOL_digit = 63                      /* digit  */
+  YYSYMBOL_MIN_RINGSIZE_ATOM_QUERY_TOKEN = 11, /* MIN_RINGSIZE_ATOM_QUERY_TOKEN  */
+  YYSYMBOL_RINGSIZE_ATOM_QUERY_TOKEN = 12, /* RINGSIZE_ATOM_QUERY_TOKEN  */
+  YYSYMBOL_RINGBOND_ATOM_QUERY_TOKEN = 13, /* RINGBOND_ATOM_QUERY_TOKEN  */
+  YYSYMBOL_IMPLICIT_H_ATOM_QUERY_TOKEN = 14, /* IMPLICIT_H_ATOM_QUERY_TOKEN  */
+  YYSYMBOL_HYB_TOKEN = 15,                 /* HYB_TOKEN  */
+  YYSYMBOL_HETERONEIGHBOR_ATOM_QUERY_TOKEN = 16, /* HETERONEIGHBOR_ATOM_QUERY_TOKEN  */
+  YYSYMBOL_ALIPHATIC = 17,                 /* ALIPHATIC  */
+  YYSYMBOL_ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN = 18, /* ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN  */
+  YYSYMBOL_ZERO_TOKEN = 19,                /* ZERO_TOKEN  */
+  YYSYMBOL_NONZERO_DIGIT_TOKEN = 20,       /* NONZERO_DIGIT_TOKEN  */
+  YYSYMBOL_GROUP_OPEN_TOKEN = 21,          /* GROUP_OPEN_TOKEN  */
+  YYSYMBOL_GROUP_CLOSE_TOKEN = 22,         /* GROUP_CLOSE_TOKEN  */
+  YYSYMBOL_SEPARATOR_TOKEN = 23,           /* SEPARATOR_TOKEN  */
+  YYSYMBOL_RANGE_OPEN_TOKEN = 24,          /* RANGE_OPEN_TOKEN  */
+  YYSYMBOL_RANGE_CLOSE_TOKEN = 25,         /* RANGE_CLOSE_TOKEN  */
+  YYSYMBOL_HASH_TOKEN = 26,                /* HASH_TOKEN  */
+  YYSYMBOL_MINUS_TOKEN = 27,               /* MINUS_TOKEN  */
+  YYSYMBOL_PLUS_TOKEN = 28,                /* PLUS_TOKEN  */
+  YYSYMBOL_H_TOKEN = 29,                   /* H_TOKEN  */
+  YYSYMBOL_AT_TOKEN = 30,                  /* AT_TOKEN  */
+  YYSYMBOL_PERCENT_TOKEN = 31,             /* PERCENT_TOKEN  */
+  YYSYMBOL_ATOM_OPEN_TOKEN = 32,           /* ATOM_OPEN_TOKEN  */
+  YYSYMBOL_ATOM_CLOSE_TOKEN = 33,          /* ATOM_CLOSE_TOKEN  */
+  YYSYMBOL_NOT_TOKEN = 34,                 /* NOT_TOKEN  */
+  YYSYMBOL_AND_TOKEN = 35,                 /* AND_TOKEN  */
+  YYSYMBOL_OR_TOKEN = 36,                  /* OR_TOKEN  */
+  YYSYMBOL_SEMI_TOKEN = 37,                /* SEMI_TOKEN  */
+  YYSYMBOL_BEGIN_RECURSE = 38,             /* BEGIN_RECURSE  */
+  YYSYMBOL_END_RECURSE = 39,               /* END_RECURSE  */
+  YYSYMBOL_COLON_TOKEN = 40,               /* COLON_TOKEN  */
+  YYSYMBOL_UNDERSCORE_TOKEN = 41,          /* UNDERSCORE_TOKEN  */
+  YYSYMBOL_BOND_TOKEN = 42,                /* BOND_TOKEN  */
+  YYSYMBOL_CHI_CLASS_TOKEN = 43,           /* CHI_CLASS_TOKEN  */
+  YYSYMBOL_BAD_CHARACTER = 44,             /* BAD_CHARACTER  */
+  YYSYMBOL_EOS_TOKEN = 45,                 /* EOS_TOKEN  */
+  YYSYMBOL_YYACCEPT = 46,                  /* $accept  */
+  YYSYMBOL_meta_start = 47,                /* meta_start  */
+  YYSYMBOL_bad_atom_def = 48,              /* bad_atom_def  */
+  YYSYMBOL_mol = 49,                       /* mol  */
+  YYSYMBOL_atomd = 50,                     /* atomd  */
+  YYSYMBOL_hydrogen_atom = 51,             /* hydrogen_atom  */
+  YYSYMBOL_atom_expr = 52,                 /* atom_expr  */
+  YYSYMBOL_point_query = 53,               /* point_query  */
+  YYSYMBOL_recursive_query = 54,           /* recursive_query  */
+  YYSYMBOL_atom_query = 55,                /* atom_query  */
+  YYSYMBOL_possible_range_query = 56,      /* possible_range_query  */
+  YYSYMBOL_simple_atom = 57,               /* simple_atom  */
+  YYSYMBOL_bond_expr = 58,                 /* bond_expr  */
+  YYSYMBOL_bond_query = 59,                /* bond_query  */
+  YYSYMBOL_bondd = 60,                     /* bondd  */
+  YYSYMBOL_charge_spec = 61,               /* charge_spec  */
+  YYSYMBOL_ring_number = 62,               /* ring_number  */
+  YYSYMBOL_number = 63,                    /* number  */
+  YYSYMBOL_nonzero_number = 64,            /* nonzero_number  */
+  YYSYMBOL_digit = 65,                     /* digit  */
+  YYSYMBOL_branch_open_token = 66          /* branch_open_token  */
 };
 typedef enum yysymbol_kind_t yysymbol_kind_t;
 
@@ -550,21 +611,21 @@ union yyalloc
 #endif /* !YYCOPY_NEEDED */
 
 /* YYFINAL -- State number of the termination state.  */
-#define YYFINAL  56
+#define YYFINAL  57
 /* YYLAST -- Last index in YYTABLE.  */
-#define YYLAST   588
+#define YYLAST   609
 
 /* YYNTOKENS -- Number of terminals.  */
-#define YYNTOKENS  44
+#define YYNTOKENS  46
 /* YYNNTS -- Number of nonterminals.  */
-#define YYNNTS  20
+#define YYNNTS  21
 /* YYNRULES -- Number of rules.  */
-#define YYNRULES  120
+#define YYNRULES  132
 /* YYNSTATES -- Number of states.  */
-#define YYNSTATES  175
+#define YYNSTATES  199
 
 /* YYMAXUTOK -- Last valid token kind.  */
-#define YYMAXUTOK   298
+#define YYMAXUTOK   300
 
 
 /* YYTRANSLATE(TOKEN-NUM) -- Symbol number corresponding to TOKEN-NUM
@@ -607,26 +668,28 @@ static const yytype_int8 yytranslate[] =
        5,     6,     7,     8,     9,    10,    11,    12,    13,    14,
       15,    16,    17,    18,    19,    20,    21,    22,    23,    24,
       25,    26,    27,    28,    29,    30,    31,    32,    33,    34,
-      35,    36,    37,    38,    39,    40,    41,    42,    43
+      35,    36,    37,    38,    39,    40,    41,    42,    43,    44,
+      45
 };
 
 #if YYDEBUG
 /* YYRLINE[YYN] -- Source line where rule number YYN was defined.  */
 static const yytype_int16 yyrline[] =
 {
-       0,   124,   124,   127,   131,   134,   137,   141,   145,   148,
-     153,   156,   164,   165,   166,   167,   175,   184,   198,   219,
-     225,   249,   270,   287,   310,   324,   325,   326,   330,   353,
-     357,   362,   368,   377,   383,   391,   399,   412,   418,   425,
-     431,   454,   457,   463,   464,   468,   485,   509,   510,   515,
-     516,   521,   522,   527,   528,   529,   530,   531,   532,   533,
-     536,   539,   542,   545,   548,   551,   557,   563,   570,   578,
-     586,   592,   598,   604,   610,   616,   623,   630,   631,   638,
-     639,   642,   645,   648,   651,   654,   659,   667,   679,   684,
-     689,   693,   697,   701,   704,   705,   712,   713,   719,   725,
-     731,   736,   743,   744,   745,   746,   747,   748,   752,   753,
-     754,   755,   756,   757,   758,   763,   764,   768,   769,   778,
-     779
+       0,   190,   190,   193,   197,   200,   203,   207,   211,   214,
+     220,   225,   228,   236,   237,   238,   239,   247,   256,   270,
+     291,   297,   321,   342,   359,   382,   396,   397,   398,   402,
+     425,   429,   434,   440,   449,   456,   465,   474,   488,   495,
+     503,   510,   515,   520,   523,   529,   530,   534,   552,   577,
+     578,   583,   584,   589,   590,   595,   596,   597,   598,   599,
+     600,   601,   602,   606,   610,   614,   618,   622,   626,   630,
+     637,   644,   653,   662,   671,   681,   691,   701,   710,   718,
+     725,   731,   737,   744,   758,   759,   766,   767,   771,   775,
+     779,   783,   787,   792,   800,   812,   817,   822,   827,   832,
+     837,   840,   841,   849,   850,   856,   862,   868,   873,   878,
+     884,   890,   896,   903,   904,   905,   906,   907,   908,   912,
+     913,   914,   915,   916,   917,   918,   923,   924,   928,   929,
+     938,   939,   943
 };
 #endif
 
@@ -645,8 +708,8 @@ static const char *const yytname[] =
   "\"end of file\"", "error", "\"invalid token\"", "START_MOL",
   "START_ATOM", "START_BOND", "AROMATIC_ATOM_TOKEN", "ORGANIC_ATOM_TOKEN",
   "ATOM_TOKEN", "SIMPLE_ATOM_QUERY_TOKEN", "COMPLEX_ATOM_QUERY_TOKEN",
-  "RINGSIZE_ATOM_QUERY_TOKEN", "RINGBOND_ATOM_QUERY_TOKEN",
-  "IMPLICIT_H_ATOM_QUERY_TOKEN", "HYB_TOKEN",
+  "MIN_RINGSIZE_ATOM_QUERY_TOKEN", "RINGSIZE_ATOM_QUERY_TOKEN",
+  "RINGBOND_ATOM_QUERY_TOKEN", "IMPLICIT_H_ATOM_QUERY_TOKEN", "HYB_TOKEN",
   "HETERONEIGHBOR_ATOM_QUERY_TOKEN", "ALIPHATIC",
   "ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN", "ZERO_TOKEN",
   "NONZERO_DIGIT_TOKEN", "GROUP_OPEN_TOKEN", "GROUP_CLOSE_TOKEN",
@@ -654,12 +717,12 @@ static const char *const yytname[] =
   "MINUS_TOKEN", "PLUS_TOKEN", "H_TOKEN", "AT_TOKEN", "PERCENT_TOKEN",
   "ATOM_OPEN_TOKEN", "ATOM_CLOSE_TOKEN", "NOT_TOKEN", "AND_TOKEN",
   "OR_TOKEN", "SEMI_TOKEN", "BEGIN_RECURSE", "END_RECURSE", "COLON_TOKEN",
-  "UNDERSCORE_TOKEN", "BOND_TOKEN", "CHI_CLASS_TOKEN", "EOS_TOKEN",
-  "$accept", "meta_start", "bad_atom_def", "mol", "atomd", "hydrogen_atom",
-  "atom_expr", "point_query", "recursive_query", "atom_query",
-  "possible_range_query", "simple_atom", "bond_expr", "bond_query",
-  "bondd", "charge_spec", "ring_number", "number", "nonzero_number",
-  "digit", YY_NULLPTR
+  "UNDERSCORE_TOKEN", "BOND_TOKEN", "CHI_CLASS_TOKEN", "BAD_CHARACTER",
+  "EOS_TOKEN", "$accept", "meta_start", "bad_atom_def", "mol", "atomd",
+  "hydrogen_atom", "atom_expr", "point_query", "recursive_query",
+  "atom_query", "possible_range_query", "simple_atom", "bond_expr",
+  "bond_query", "bondd", "charge_spec", "ring_number", "number",
+  "nonzero_number", "digit", "branch_open_token", YY_NULLPTR
 };
 
 static const char *
@@ -669,12 +732,12 @@ yysymbol_name (yysymbol_kind_t yysymbol)
 }
 #endif
 
-#define YYPACT_NINF (-55)
+#define YYPACT_NINF (-61)
 
 #define yypact_value_is_default(Yyn) \
   ((Yyn) == YYPACT_NINF)
 
-#define YYTABLE_NINF (-87)
+#define YYTABLE_NINF (-94)
 
 #define yytable_value_is_error(Yyn) \
   0
@@ -683,63 +746,69 @@ yysymbol_name (yysymbol_kind_t yysymbol)
    STATE-NUM.  */
 static const yytype_int16 yypact[] =
 {
-     237,   -39,    29,   181,   547,    27,   -55,   -55,   -55,   -55,
-     403,   493,   -55,   -55,   -55,   -55,    40,    99,   125,   198,
-     -55,   235,   272,   -55,   -55,    64,   116,     3,    64,   -16,
-     218,   255,   440,    29,   255,    64,   -55,   -19,   292,   -55,
-     -55,   -55,    14,     2,   -55,   104,   166,   -55,   -55,   -55,
-     547,   -55,   -55,   131,   547,   -55,   -55,    11,   -55,   527,
-     144,   -55,   324,   -55,   -55,    46,   -55,    29,   182,   -55,
-     521,   -55,   -55,   -55,   -55,   -55,   -55,   -55,   -55,   -55,
-     -55,   -55,   -55,   -55,   -55,   -55,   255,   -55,   144,   -55,
-     -55,   465,   -55,   -55,   -55,   440,   440,   440,   -55,    88,
-     -55,    64,    64,   -55,   -55,   -55,   547,   547,   547,   -55,
-     -55,   -55,   185,    24,   -55,    64,     9,   -55,    64,   543,
-     -55,   529,   -55,   166,   166,   -55,   -55,    33,   440,   366,
-     329,    64,    50,   -55,   -55,   -55,    44,   288,    54,   -55,
-      64,    56,   -55,    64,    35,   -55,   -55,   257,    75,    73,
-      38,   -55,    91,   -55,   109,   -55,    64,   -55,   294,   166,
-     -55,   -55,   107,   -55,   -55,   113,   -55,   332,   -55,   -55,
-     -55,   349,   -55,   126,   -55
+     233,   -43,    18,   213,   551,     3,   -61,   -61,   -61,   -61,
+     441,   534,   -61,   -61,   -61,   -61,   268,   306,   378,   415,
+     453,   -61,   496,   499,   -61,   -61,    25,    79,    55,    25,
+       6,   251,   289,   479,    18,   289,    25,   -61,   -12,   327,
+     -61,   -61,   -61,    47,    57,   -61,    33,    71,   -61,   -61,
+      81,   551,   -61,   -61,    -7,   551,   -61,   -61,    65,   -61,
+     -61,   138,   175,   -61,   360,   -61,   -61,   -61,   -61,    18,
+     106,   -61,   563,   -61,   -61,    46,   -61,   -61,    98,   -61,
+     -61,   -61,   -61,   -61,   -61,   -61,   -61,   -61,   -61,   -61,
+     -61,   289,   -61,   175,   -61,   -61,   505,   -61,   -61,   -61,
+     479,   479,   479,   -61,   113,   -61,    25,    25,   -61,   -61,
+     141,   -61,   551,   551,   551,   -61,   -61,   -61,   179,    41,
+     -61,    25,    16,   -61,    25,   569,   -61,    71,    71,   -61,
+     -61,   -61,   140,    25,   108,   102,   479,   -61,   403,   365,
+      25,   112,   -61,   -61,    25,    60,   -61,   110,   119,   115,
+     -61,    25,   118,   -61,    25,    89,   -61,   253,   -61,   148,
+      -5,   159,   167,    38,   171,   -61,   229,   -61,   164,   -61,
+     174,   -61,    25,   -61,   291,   -61,   -61,   189,    71,   -61,
+     -61,   191,   -61,   -61,   192,   -61,   -61,   197,   -61,   329,
+     -61,   -61,   -61,   -61,   -61,   368,   -61,   178,   -61
 };
 
 /* YYDEFACT[STATE-NUM] -- Default reduction number in state STATE-NUM.
    Performed when YYTABLE does not specify something else to do.  Zero
    means the default is an error.  */
-static const yytype_int8 yydefact[] =
+static const yytype_uint8 yydefact[] =
 {
-       0,     0,     0,     5,     8,     0,    11,    88,    87,    89,
-       0,     2,    16,    26,    25,    49,    53,    56,    57,    58,
-      77,    54,    55,   115,   117,     0,   107,   104,    71,    74,
-       0,     0,     0,     0,     0,    75,     4,     0,    15,    41,
-      43,    44,     0,    47,    72,    78,   116,    98,    97,   100,
-       0,    99,    96,     7,    93,    94,     1,     0,    10,    71,
-       0,    47,    78,   120,   119,     0,    24,     0,     0,    17,
-       0,    20,   108,    59,    62,    63,    64,    60,    61,    51,
-     105,   106,   102,   103,    70,    73,     0,    12,    15,    13,
-      42,     0,    14,    76,     3,     0,     0,     0,    40,     0,
-      50,     0,    68,    48,   118,   101,     0,     0,     0,     6,
-      95,     9,   107,   104,    29,     0,     0,    27,     0,    68,
-      22,     0,    19,     0,     0,    18,    21,    45,    37,    38,
-      39,     0,     0,    52,    69,    90,    91,    92,     0,    33,
-       0,     0,    31,     0,     0,    23,   109,     0,     0,     0,
-       0,    30,     0,    28,     0,    35,     0,   110,     0,    46,
-      65,    66,     0,    34,    32,     0,   111,     0,    67,    36,
-     112,     0,   113,     0,   114
+       0,     0,     0,     5,     8,     0,    12,    95,    94,    96,
+       0,     2,    17,    27,    26,    51,    55,    58,    59,    60,
+      61,    84,    56,    57,   126,   128,     0,   118,   115,    78,
+      81,     0,     0,     0,     0,     0,    82,     4,     0,    16,
+      43,    45,    46,     0,    49,    79,    85,   127,   105,   104,
+     107,     0,   106,   103,     7,   100,   101,     1,     0,     9,
+      11,    78,     0,    49,    85,   131,   130,   132,    25,     0,
+       0,    18,     0,    21,   119,     0,    62,    65,     0,    66,
+      67,    68,    63,    64,    53,   116,   117,   113,   114,    77,
+      80,     0,    13,    16,    14,    44,     0,    15,    83,     3,
+       0,     0,     0,    41,     0,    52,     0,    75,    50,   129,
+       0,   112,     0,     0,     0,     6,   102,    10,   118,   115,
+      30,     0,     0,    28,     0,    75,    20,     0,     0,    19,
+      22,    23,     0,     0,     0,    47,    38,    42,    39,    40,
+       0,     0,    54,    76,     0,     0,    97,    98,    99,     0,
+      34,     0,     0,    32,     0,     0,   120,     0,    24,     0,
+       0,     0,     0,     0,     0,   108,     0,    31,     0,    29,
+       0,    36,     0,   121,     0,    72,    73,     0,    48,    69,
+      70,     0,   109,   110,     0,    35,    33,     0,   122,     0,
+      74,    71,   111,    37,   123,     0,   124,     0,   125
 };
 
 /* YYPGOTO[NTERM-NUM].  */
-static const yytype_int8 yypgoto[] =
+static const yytype_int16 yypgoto[] =
 {
-     -55,   -55,    16,   127,    28,   -55,     4,     8,   -55,   -55,
-     -55,    -1,    19,   -55,   -21,   -54,    94,   -10,    20,   -43
+     -61,   -61,     2,   201,    32,   -61,    36,    31,   -61,   -61,
+     -61,    20,     7,   -61,    26,   -60,   172,   -10,    91,   -15,
+     -61
 };
 
 /* YYDEFGOTO[NTERM-NUM].  */
 static const yytype_int8 yydefgoto[] =
 {
-       0,     5,    87,    11,    12,    13,    38,    39,    40,    41,
-      42,    61,    70,    54,    55,    44,    71,    45,    46,    72
+       0,     5,    92,    11,    12,    13,    39,    40,    41,    42,
+      43,    63,    72,    55,    56,    45,    73,    46,    47,    74,
+      75
 };
 
 /* YYTABLE[YYPACT[STATE-NUM]] -- What to do in state STATE-NUM.  If
@@ -747,188 +816,196 @@ static const yytype_int8 yydefgoto[] =
    number is the opposite.  If YYTABLE_NINF, syntax error.  */
 static const yytype_int16 yytable[] =
 {
-      62,    14,    43,   104,     6,   116,    73,    74,    75,    76,
-      14,    77,    78,    85,    60,    79,    81,    83,    84,    36,
-      62,    23,    24,    53,    94,    93,   -85,    56,    57,   105,
-      82,    37,    14,   110,    88,     7,     8,    99,     9,    69,
-      90,   139,    23,    24,   103,   -25,    98,    89,   140,    84,
-      92,    82,     7,     8,   111,     9,    23,    24,    23,    24,
-      10,   103,   161,   -79,    14,   144,    14,   155,    98,    14,
-      58,    47,    48,   148,   156,    49,   150,    10,   106,    50,
-     146,   147,    23,    24,   121,    51,   151,    52,   153,   132,
-      14,   133,   134,   120,    24,   122,    98,   160,   125,   128,
-     129,   130,    81,    83,   158,   138,    23,    24,   141,   134,
-       7,     8,   100,     9,   131,   167,   104,    23,    24,    69,
-      14,   149,   -82,   163,   171,   135,   136,   137,   173,   101,
-     152,   168,   102,   154,    23,    24,    98,    98,    98,   -86,
-     162,   164,    80,    23,    24,   169,   165,   174,   -83,   145,
-       7,     8,    15,     9,    16,    17,    18,    19,    20,    21,
-      91,    22,    23,    24,   126,   106,   107,   108,   159,    25,
-      26,    27,    28,    29,   109,     0,   117,    32,    95,    96,
-      97,    33,     0,   118,    63,    64,    35,     7,     8,    15,
-       9,    16,    17,    18,    19,    20,    21,     0,    22,    23,
-      24,   123,   124,    23,    24,     0,    25,    26,    27,    28,
-      29,    80,    30,    31,    32,     0,    23,    24,    33,     0,
-      34,   -84,     0,    35,     7,     8,    15,     9,    16,    17,
-      18,    19,    20,    21,     0,    22,    23,    24,     1,     0,
-       2,     3,     4,    25,    26,    27,    59,    29,     0,    86,
-      31,    32,     0,    23,    24,    33,     0,    34,   -80,     0,
-      35,     7,     8,    15,     9,    16,    17,    18,    19,    20,
-      21,     0,    22,    23,    24,    63,    64,     0,   157,     0,
-      25,    26,    27,    28,    29,     0,    86,    31,    32,     0,
-      23,    24,    33,     0,    34,   -81,     0,    35,     7,     8,
-      15,     9,    16,    17,    18,    19,    20,    21,     0,    22,
-      23,    24,    63,    64,     0,   166,     0,    25,    26,    27,
-      28,    29,   106,   107,     0,    32,    95,    96,    97,    33,
-       7,     8,   100,     9,    35,     7,     8,    15,     9,    16,
-      17,    18,    19,    20,    21,     0,    22,    23,    24,   101,
-      63,    64,   119,   170,    25,    26,    27,    28,    29,     0,
-       0,     0,    32,    95,    96,     0,    33,    63,    64,     0,
-     172,    35,     7,     8,    15,     9,    16,    17,    18,    19,
-      20,    21,     0,    22,    23,    24,     0,     0,     0,     0,
-       0,    25,    26,    27,    28,    29,     0,     0,     0,    32,
-      95,     0,     0,    33,     0,     0,     0,     0,    35,     7,
-       8,    15,     9,    16,    17,    18,    19,    20,    21,     0,
-      22,    23,    24,     0,     0,     0,     0,     0,    25,    26,
-      27,    59,    29,     0,     0,     0,    32,     0,     0,     0,
-      33,     0,     0,     0,     0,    35,     7,     8,    15,     9,
-      16,    17,    18,    19,    20,    21,     0,    22,    23,    24,
-       0,     0,     0,     0,     0,    25,    26,    27,    28,    29,
-       0,     7,     8,    32,     9,     0,     0,    33,     0,     0,
-       0,     0,    35,    63,    64,    65,    66,    67,     0,     0,
-      47,    48,     0,     0,    49,    68,    10,     0,    50,     7,
-       8,     0,     9,   127,    51,     0,    52,     0,     0,     0,
-       0,    63,    64,    65,    66,    67,     0,     0,    47,    48,
-       0,     0,    49,    68,    10,     0,    50,     7,     8,     0,
-       9,     0,    51,     0,    52,     7,     8,     0,     9,    63,
-      64,     0,     0,     0,     0,    23,    24,     0,     0,     0,
-       0,    68,    10,   112,   113,   106,   107,   108,     0,   114,
-      10,    23,    24,   106,   107,   108,   115,     0,     0,   112,
-     113,     0,    47,    48,     0,   142,    49,     0,     0,     0,
-      50,     0,   143,     0,     0,     0,    51,     0,    52
+      64,   122,     6,    57,    58,    37,    76,    77,    79,    80,
+      81,    54,    82,    83,    24,    25,    84,    86,    88,    89,
+     176,    64,    14,    44,     7,     8,    98,     9,   112,   113,
+     114,    14,   109,    99,    94,    38,    90,    97,   115,     7,
+       8,   105,     9,    71,    24,    25,    62,    59,    60,   150,
+      10,    89,     7,     8,    14,     9,   151,    24,    25,   106,
+      24,    25,   107,   180,    95,   155,   108,    93,   134,    87,
+     103,   104,    48,    49,    24,    25,    50,   111,    10,   -92,
+      51,   116,   132,    87,   108,   165,    52,   166,    53,    14,
+      65,    66,    14,   103,   141,    14,   142,   143,    24,    25,
+     145,   126,   -26,   -93,   129,   110,    85,   131,    86,    88,
+     117,   149,   156,   157,   152,   143,    14,    24,    25,   146,
+     147,   148,   171,   159,   103,   133,   127,   128,    71,   172,
+     162,   137,    24,    25,   164,   160,   136,   138,   139,   163,
+     140,   168,   174,   161,   170,   112,     7,     8,   167,     9,
+     177,   169,    14,   181,   112,   113,   184,    24,    25,   189,
+      24,    25,   187,   109,   158,   118,   119,   103,   144,   103,
+     103,   120,    10,   175,   195,   112,   113,   114,   121,    25,
+     197,     7,     8,    15,     9,    16,    17,    18,    19,    20,
+      21,    22,   179,    23,    24,    25,   182,   185,    24,    25,
+     198,    26,    27,    28,    29,    30,    85,   186,   123,    33,
+     100,   101,   102,    34,   190,   124,   191,   192,    36,     7,
+       8,    15,     9,    16,    17,    18,    19,    20,    21,    22,
+     193,    23,    24,    25,     1,    96,     2,     3,     4,    26,
+      27,    28,    29,    30,   130,    31,    32,    33,    24,    25,
+       0,    34,   178,    35,   183,     0,    36,     7,     8,    15,
+       9,    16,    17,    18,    19,    20,    21,    22,     0,    23,
+      24,    25,    65,    66,     0,   173,     0,    26,    27,    28,
+      61,    30,     0,    91,    32,    33,     0,    24,    25,    34,
+       0,    35,   -86,     0,    36,     7,     8,    15,     9,    16,
+      17,    18,    19,    20,    21,    22,     0,    23,    24,    25,
+      65,    66,     0,   188,     0,    26,    27,    28,    29,    30,
+       0,    91,    32,    33,     0,    24,    25,    34,     0,    35,
+     -89,     0,    36,     7,     8,    15,     9,    16,    17,    18,
+      19,    20,    21,    22,     0,    23,    24,    25,    65,    66,
+       0,   194,     0,    26,    27,    28,    29,    30,     0,     0,
+       0,    33,   100,   101,   102,    34,     7,     8,   105,     9,
+      36,     7,     8,    15,     9,    16,    17,    18,    19,    20,
+      21,    22,     0,    23,    24,    25,   106,    65,    66,   125,
+     196,    26,    27,    28,    29,    30,     0,    24,    25,    33,
+     100,   101,    78,    34,     0,     0,     0,     0,    36,     7,
+       8,    15,     9,    16,    17,    18,    19,    20,    21,    22,
+       0,    23,    24,    25,     0,     0,     0,     0,     0,    26,
+      27,    28,    29,    30,    24,    25,     0,    33,   100,   -90,
+       0,    34,     0,     0,     0,     0,    36,     7,     8,    15,
+       9,    16,    17,    18,    19,    20,    21,    22,     0,    23,
+      24,    25,     0,     0,     0,     0,     0,    26,    27,    28,
+      61,    30,    24,    25,     0,    33,     0,   -91,     0,    34,
+       0,     0,     0,     0,    36,     7,     8,    15,     9,    16,
+      17,    18,    19,    20,    21,    22,     0,    23,    24,    25,
+       0,     0,     0,     0,     0,    26,    27,    28,    29,    30,
+       0,     7,     8,    33,     9,    24,    25,    34,    24,    25,
+     -87,     0,    36,   -88,    65,    66,    67,    68,    69,     0,
+       0,    48,    49,     0,     0,    50,    70,    10,     0,    51,
+       7,     8,     0,     9,   135,    52,     0,    53,     0,     0,
+       0,     0,     0,    65,    66,    67,    68,    69,     0,     0,
+      48,    49,     0,     0,    50,    70,    10,     0,    51,     7,
+       8,     0,     9,     0,    52,     0,    53,    48,    49,     0,
+       0,    50,    65,    66,     0,    51,     0,     0,    24,    25,
+       0,    52,     0,    53,    70,    10,   118,   119,   112,   113,
+     114,     0,   153,     0,     0,     0,     0,     0,     0,   154
 };
 
 static const yytype_int16 yycheck[] =
 {
-      10,     2,     3,    46,    43,    59,    16,    17,    18,    19,
-      11,    21,    22,    29,    10,    25,    26,    27,    28,     3,
-      30,    18,    19,     4,    43,    35,    23,     0,     1,    50,
-      27,     3,    33,    54,    30,     6,     7,    23,     9,    11,
-      32,    32,    18,    19,    45,    43,    38,    31,    39,    59,
-      34,    27,     6,     7,    43,     9,    18,    19,    18,    19,
-      31,    62,    24,    23,    65,   119,    67,    32,    60,    70,
-      43,    25,    26,    40,    39,    29,    26,    31,    34,    33,
-     123,   124,    18,    19,    65,    39,    32,    41,    32,    99,
-      91,   101,   102,    65,    19,    67,    88,    24,    70,    95,
-      96,    97,   112,   113,   147,   115,    18,    19,   118,   119,
-       6,     7,     8,     9,    26,   158,   159,    18,    19,    91,
-     121,   131,    23,    32,   167,   106,   107,   108,   171,    25,
-     140,    24,    28,   143,    18,    19,   128,   129,   130,    23,
-     150,    32,    26,    18,    19,    32,   156,    21,    23,   121,
-       6,     7,     8,     9,    10,    11,    12,    13,    14,    15,
-      33,    17,    18,    19,    70,    34,    35,    36,   148,    25,
-      26,    27,    28,    29,    43,    -1,    32,    33,    34,    35,
-      36,    37,    -1,    39,    18,    19,    42,     6,     7,     8,
-       9,    10,    11,    12,    13,    14,    15,    -1,    17,    18,
-      19,    19,    20,    18,    19,    -1,    25,    26,    27,    28,
-      29,    26,    31,    32,    33,    -1,    18,    19,    37,    -1,
-      39,    23,    -1,    42,     6,     7,     8,     9,    10,    11,
-      12,    13,    14,    15,    -1,    17,    18,    19,     1,    -1,
-       3,     4,     5,    25,    26,    27,    28,    29,    -1,    31,
-      32,    33,    -1,    18,    19,    37,    -1,    39,    23,    -1,
-      42,     6,     7,     8,     9,    10,    11,    12,    13,    14,
-      15,    -1,    17,    18,    19,    18,    19,    -1,    21,    -1,
-      25,    26,    27,    28,    29,    -1,    31,    32,    33,    -1,
-      18,    19,    37,    -1,    39,    23,    -1,    42,     6,     7,
-       8,     9,    10,    11,    12,    13,    14,    15,    -1,    17,
-      18,    19,    18,    19,    -1,    21,    -1,    25,    26,    27,
-      28,    29,    34,    35,    -1,    33,    34,    35,    36,    37,
-       6,     7,     8,     9,    42,     6,     7,     8,     9,    10,
-      11,    12,    13,    14,    15,    -1,    17,    18,    19,    25,
-      18,    19,    28,    21,    25,    26,    27,    28,    29,    -1,
-      -1,    -1,    33,    34,    35,    -1,    37,    18,    19,    -1,
-      21,    42,     6,     7,     8,     9,    10,    11,    12,    13,
-      14,    15,    -1,    17,    18,    19,    -1,    -1,    -1,    -1,
-      -1,    25,    26,    27,    28,    29,    -1,    -1,    -1,    33,
-      34,    -1,    -1,    37,    -1,    -1,    -1,    -1,    42,     6,
-       7,     8,     9,    10,    11,    12,    13,    14,    15,    -1,
-      17,    18,    19,    -1,    -1,    -1,    -1,    -1,    25,    26,
-      27,    28,    29,    -1,    -1,    -1,    33,    -1,    -1,    -1,
-      37,    -1,    -1,    -1,    -1,    42,     6,     7,     8,     9,
-      10,    11,    12,    13,    14,    15,    -1,    17,    18,    19,
-      -1,    -1,    -1,    -1,    -1,    25,    26,    27,    28,    29,
-      -1,     6,     7,    33,     9,    -1,    -1,    37,    -1,    -1,
-      -1,    -1,    42,    18,    19,    20,    21,    22,    -1,    -1,
-      25,    26,    -1,    -1,    29,    30,    31,    -1,    33,     6,
-       7,    -1,     9,    38,    39,    -1,    41,    -1,    -1,    -1,
-      -1,    18,    19,    20,    21,    22,    -1,    -1,    25,    26,
-      -1,    -1,    29,    30,    31,    -1,    33,     6,     7,    -1,
-       9,    -1,    39,    -1,    41,     6,     7,    -1,     9,    18,
-      19,    -1,    -1,    -1,    -1,    18,    19,    -1,    -1,    -1,
-      -1,    30,    31,    26,    27,    34,    35,    36,    -1,    32,
-      31,    18,    19,    34,    35,    36,    39,    -1,    -1,    26,
-      27,    -1,    25,    26,    -1,    32,    29,    -1,    -1,    -1,
-      33,    -1,    39,    -1,    -1,    -1,    39,    -1,    41
+      10,    61,    45,     0,     1,     3,    16,    17,    18,    19,
+      20,     4,    22,    23,    19,    20,    26,    27,    28,    29,
+      25,    31,     2,     3,     6,     7,    36,     9,    35,    36,
+      37,    11,    47,    45,    32,     3,    30,    35,    45,     6,
+       7,     8,     9,    11,    19,    20,    10,    44,    45,    33,
+      32,    61,     6,     7,    34,     9,    40,    19,    20,    26,
+      19,    20,    29,    25,    33,   125,    46,    31,    78,    28,
+      39,    24,    26,    27,    19,    20,    30,    51,    32,    24,
+      34,    55,    75,    28,    64,    25,    40,    27,    42,    69,
+      19,    20,    72,    62,   104,    75,   106,   107,    19,    20,
+     110,    69,    45,    24,    72,    24,    27,    75,   118,   119,
+      45,   121,   127,   128,   124,   125,    96,    19,    20,   112,
+     113,   114,    33,   133,    93,    27,    20,    21,    96,    40,
+     140,   100,    19,    20,   144,    27,   100,   101,   102,    27,
+      27,   151,   157,    41,   154,    35,     6,     7,    33,     9,
+     160,    33,   132,   163,    35,    36,   166,    19,    20,   174,
+      19,    20,   172,   178,   132,    27,    28,   136,    27,   138,
+     139,    33,    32,    25,   189,    35,    36,    37,    40,    20,
+     195,     6,     7,     8,     9,    10,    11,    12,    13,    14,
+      15,    16,    25,    18,    19,    20,    25,    33,    19,    20,
+      22,    26,    27,    28,    29,    30,    27,    33,    33,    34,
+      35,    36,    37,    38,    25,    40,    25,    25,    43,     6,
+       7,     8,     9,    10,    11,    12,    13,    14,    15,    16,
+      33,    18,    19,    20,     1,    34,     3,     4,     5,    26,
+      27,    28,    29,    30,    72,    32,    33,    34,    19,    20,
+      -1,    38,   161,    40,    25,    -1,    43,     6,     7,     8,
+       9,    10,    11,    12,    13,    14,    15,    16,    -1,    18,
+      19,    20,    19,    20,    -1,    22,    -1,    26,    27,    28,
+      29,    30,    -1,    32,    33,    34,    -1,    19,    20,    38,
+      -1,    40,    24,    -1,    43,     6,     7,     8,     9,    10,
+      11,    12,    13,    14,    15,    16,    -1,    18,    19,    20,
+      19,    20,    -1,    22,    -1,    26,    27,    28,    29,    30,
+      -1,    32,    33,    34,    -1,    19,    20,    38,    -1,    40,
+      24,    -1,    43,     6,     7,     8,     9,    10,    11,    12,
+      13,    14,    15,    16,    -1,    18,    19,    20,    19,    20,
+      -1,    22,    -1,    26,    27,    28,    29,    30,    -1,    -1,
+      -1,    34,    35,    36,    37,    38,     6,     7,     8,     9,
+      43,     6,     7,     8,     9,    10,    11,    12,    13,    14,
+      15,    16,    -1,    18,    19,    20,    26,    19,    20,    29,
+      22,    26,    27,    28,    29,    30,    -1,    19,    20,    34,
+      35,    36,    24,    38,    -1,    -1,    -1,    -1,    43,     6,
+       7,     8,     9,    10,    11,    12,    13,    14,    15,    16,
+      -1,    18,    19,    20,    -1,    -1,    -1,    -1,    -1,    26,
+      27,    28,    29,    30,    19,    20,    -1,    34,    35,    24,
+      -1,    38,    -1,    -1,    -1,    -1,    43,     6,     7,     8,
+       9,    10,    11,    12,    13,    14,    15,    16,    -1,    18,
+      19,    20,    -1,    -1,    -1,    -1,    -1,    26,    27,    28,
+      29,    30,    19,    20,    -1,    34,    -1,    24,    -1,    38,
+      -1,    -1,    -1,    -1,    43,     6,     7,     8,     9,    10,
+      11,    12,    13,    14,    15,    16,    -1,    18,    19,    20,
+      -1,    -1,    -1,    -1,    -1,    26,    27,    28,    29,    30,
+      -1,     6,     7,    34,     9,    19,    20,    38,    19,    20,
+      24,    -1,    43,    24,    19,    20,    21,    22,    23,    -1,
+      -1,    26,    27,    -1,    -1,    30,    31,    32,    -1,    34,
+       6,     7,    -1,     9,    39,    40,    -1,    42,    -1,    -1,
+      -1,    -1,    -1,    19,    20,    21,    22,    23,    -1,    -1,
+      26,    27,    -1,    -1,    30,    31,    32,    -1,    34,     6,
+       7,    -1,     9,    -1,    40,    -1,    42,    26,    27,    -1,
+      -1,    30,    19,    20,    -1,    34,    -1,    -1,    19,    20,
+      -1,    40,    -1,    42,    31,    32,    27,    28,    35,    36,
+      37,    -1,    33,    -1,    -1,    -1,    -1,    -1,    -1,    40
 };
 
 /* YYSTOS[STATE-NUM] -- The symbol kind of the accessing symbol of
    state STATE-NUM.  */
 static const yytype_int8 yystos[] =
 {
-       0,     1,     3,     4,     5,    45,    43,     6,     7,     9,
-      31,    47,    48,    49,    55,     8,    10,    11,    12,    13,
-      14,    15,    17,    18,    19,    25,    26,    27,    28,    29,
-      31,    32,    33,    37,    39,    42,    46,    48,    50,    51,
-      52,    53,    54,    55,    59,    61,    62,    25,    26,    29,
-      33,    39,    41,    56,    57,    58,     0,     1,    43,    28,
-      50,    55,    61,    18,    19,    20,    21,    22,    30,    48,
-      56,    60,    63,    61,    61,    61,    61,    61,    61,    61,
-      26,    61,    27,    61,    61,    29,    31,    46,    50,    46,
-      51,    47,    46,    61,    43,    34,    35,    36,    51,    23,
-       8,    25,    28,    55,    63,    58,    34,    35,    36,    43,
-      58,    43,    26,    27,    32,    39,    59,    32,    39,    28,
-      48,    56,    48,    19,    20,    48,    60,    38,    50,    50,
-      50,    26,    61,    61,    61,    56,    56,    56,    61,    32,
-      39,    61,    32,    39,    59,    48,    63,    63,    40,    61,
-      26,    32,    61,    32,    61,    32,    39,    21,    63,    62,
-      24,    24,    61,    32,    32,    61,    21,    63,    24,    32,
-      21,    63,    21,    63,    21
+       0,     1,     3,     4,     5,    47,    45,     6,     7,     9,
+      32,    49,    50,    51,    57,     8,    10,    11,    12,    13,
+      14,    15,    16,    18,    19,    20,    26,    27,    28,    29,
+      30,    32,    33,    34,    38,    40,    43,    48,    50,    52,
+      53,    54,    55,    56,    57,    61,    63,    64,    26,    27,
+      30,    34,    40,    42,    58,    59,    60,     0,     1,    44,
+      45,    29,    52,    57,    63,    19,    20,    21,    22,    23,
+      31,    50,    58,    62,    65,    66,    63,    63,    24,    63,
+      63,    63,    63,    63,    63,    27,    63,    28,    63,    63,
+      30,    32,    48,    52,    48,    53,    49,    48,    63,    45,
+      35,    36,    37,    53,    24,     8,    26,    29,    57,    65,
+      24,    60,    35,    36,    37,    45,    60,    45,    27,    28,
+      33,    40,    61,    33,    40,    29,    50,    20,    21,    50,
+      62,    50,    58,    27,    63,    39,    52,    53,    52,    52,
+      27,    63,    63,    63,    27,    63,    58,    58,    58,    63,
+      33,    40,    63,    33,    40,    61,    65,    65,    50,    63,
+      27,    41,    63,    27,    63,    25,    27,    33,    63,    33,
+      63,    33,    40,    22,    65,    25,    25,    63,    64,    25,
+      25,    63,    25,    25,    63,    33,    33,    63,    22,    65,
+      25,    25,    25,    33,    22,    65,    22,    65,    22
 };
 
 /* YYR1[RULE-NUM] -- Symbol kind of the left-hand side of rule RULE-NUM.  */
 static const yytype_int8 yyr1[] =
 {
-       0,    44,    45,    45,    45,    45,    45,    45,    45,    45,
-      45,    45,    46,    46,    46,    46,    47,    47,    47,    47,
-      47,    47,    47,    47,    47,    48,    48,    48,    48,    49,
-      49,    49,    49,    49,    49,    49,    49,    50,    50,    50,
-      50,    50,    51,    51,    51,    52,    52,    53,    53,    53,
-      53,    53,    53,    53,    53,    53,    53,    53,    53,    53,
-      53,    53,    53,    53,    53,    53,    53,    53,    53,    53,
-      53,    53,    53,    53,    53,    53,    53,    53,    53,    54,
-      54,    54,    54,    54,    54,    54,    54,    55,    55,    55,
-      56,    56,    56,    56,    57,    57,    58,    58,    58,    58,
-      58,    58,    59,    59,    59,    59,    59,    59,    60,    60,
-      60,    60,    60,    60,    60,    61,    61,    62,    62,    63,
-      63
+       0,    46,    47,    47,    47,    47,    47,    47,    47,    47,
+      47,    47,    47,    48,    48,    48,    48,    49,    49,    49,
+      49,    49,    49,    49,    49,    49,    50,    50,    50,    50,
+      51,    51,    51,    51,    51,    51,    51,    51,    52,    52,
+      52,    52,    52,    52,    53,    53,    53,    54,    54,    55,
+      55,    55,    55,    55,    55,    55,    55,    55,    55,    55,
+      55,    55,    55,    55,    55,    55,    55,    55,    55,    55,
+      55,    55,    55,    55,    55,    55,    55,    55,    55,    55,
+      55,    55,    55,    55,    55,    55,    56,    56,    56,    56,
+      56,    56,    56,    56,    57,    57,    57,    58,    58,    58,
+      58,    59,    59,    60,    60,    60,    60,    60,    60,    60,
+      60,    60,    60,    61,    61,    61,    61,    61,    61,    62,
+      62,    62,    62,    62,    62,    62,    63,    63,    64,    64,
+      65,    65,    66
 };
 
 /* YYR2[RULE-NUM] -- Number of symbols on the right-hand side of rule RULE-NUM.  */
 static const yytype_int8 yyr2[] =
 {
-       0,     2,     2,     3,     2,     1,     3,     2,     1,     3,
-       2,     2,     2,     2,     2,     1,     1,     2,     3,     3,
-       2,     3,     3,     4,     2,     1,     1,     3,     5,     3,
-       5,     4,     6,     4,     6,     5,     7,     3,     3,     3,
-       2,     1,     2,     1,     1,     3,     5,     1,     2,     1,
-       2,     2,     3,     1,     1,     1,     1,     1,     1,     2,
-       2,     2,     2,     2,     2,     5,     5,     6,     2,     3,
-       2,     1,     1,     2,     1,     1,     2,     1,     1,     1,
-       1,     1,     1,     1,     1,     1,     1,     1,     1,     1,
-       3,     3,     3,     1,     1,     2,     1,     1,     1,     1,
-       1,     2,     2,     2,     1,     2,     2,     1,     1,     3,
-       4,     5,     6,     7,     8,     1,     1,     1,     2,     1,
-       1
+       0,     2,     2,     3,     2,     1,     3,     2,     1,     2,
+       3,     2,     2,     2,     2,     2,     1,     1,     2,     3,
+       3,     2,     3,     3,     4,     2,     1,     1,     3,     5,
+       3,     5,     4,     6,     4,     6,     5,     7,     3,     3,
+       3,     2,     3,     1,     2,     1,     1,     3,     5,     1,
+       2,     1,     2,     2,     3,     1,     1,     1,     1,     1,
+       1,     1,     2,     2,     2,     2,     2,     2,     2,     5,
+       5,     6,     5,     5,     6,     2,     3,     2,     1,     1,
+       2,     1,     1,     2,     1,     1,     1,     1,     1,     1,
+       1,     1,     1,     1,     1,     1,     1,     3,     3,     3,
+       1,     1,     2,     1,     1,     1,     1,     1,     4,     5,
+       5,     6,     2,     2,     2,     1,     2,     2,     1,     1,
+       3,     4,     5,     6,     7,     8,     1,     1,     1,     2,
+       1,     1,     1
 };
 
 
@@ -957,7 +1034,7 @@ enum { YYENOMEM = -2 };
       }                                                           \
     else                                                          \
       {                                                           \
-        yyerror (input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, YY_("syntax error: cannot back up")); \
+        yyerror (input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position, YY_("syntax error: cannot back up")); \
         YYERROR;                                                  \
       }                                                           \
   while (0)
@@ -990,7 +1067,7 @@ do {                                                                      \
     {                                                                     \
       YYFPRINTF (stderr, "%s ", Title);                                   \
       yy_symbol_print (stderr,                                            \
-                  Kind, Value, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token); \
+                  Kind, Value, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position); \
       YYFPRINTF (stderr, "\n");                                           \
     }                                                                     \
 } while (0)
@@ -1002,7 +1079,7 @@ do {                                                                      \
 
 static void
 yy_symbol_value_print (FILE *yyo,
-                       yysymbol_kind_t yykind, YYSTYPE const * const yyvaluep, const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::list<unsigned int> *branchPoints, void *scanner, int& start_token)
+                       yysymbol_kind_t yykind, YYSTYPE const * const yyvaluep, const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::vector<std::pair<unsigned int, unsigned int>>& branchPoints, void *scanner, int& start_token, unsigned int& current_token_position)
 {
   FILE *yyoutput = yyo;
   YY_USE (yyoutput);
@@ -1015,6 +1092,7 @@ yy_symbol_value_print (FILE *yyo,
   YY_USE (branchPoints);
   YY_USE (scanner);
   YY_USE (start_token);
+  YY_USE (current_token_position);
   if (!yyvaluep)
     return;
   YY_IGNORE_MAYBE_UNINITIALIZED_BEGIN
@@ -1029,12 +1107,12 @@ yy_symbol_value_print (FILE *yyo,
 
 static void
 yy_symbol_print (FILE *yyo,
-                 yysymbol_kind_t yykind, YYSTYPE const * const yyvaluep, const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::list<unsigned int> *branchPoints, void *scanner, int& start_token)
+                 yysymbol_kind_t yykind, YYSTYPE const * const yyvaluep, const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::vector<std::pair<unsigned int, unsigned int>>& branchPoints, void *scanner, int& start_token, unsigned int& current_token_position)
 {
   YYFPRINTF (yyo, "%s %s (",
              yykind < YYNTOKENS ? "token" : "nterm", yysymbol_name (yykind));
 
-  yy_symbol_value_print (yyo, yykind, yyvaluep, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token);
+  yy_symbol_value_print (yyo, yykind, yyvaluep, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position);
   YYFPRINTF (yyo, ")");
 }
 
@@ -1068,7 +1146,7 @@ do {                                                            \
 
 static void
 yy_reduce_print (yy_state_t *yyssp, YYSTYPE *yyvsp,
-                 int yyrule, const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::list<unsigned int> *branchPoints, void *scanner, int& start_token)
+                 int yyrule, const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::vector<std::pair<unsigned int, unsigned int>>& branchPoints, void *scanner, int& start_token, unsigned int& current_token_position)
 {
   int yylno = yyrline[yyrule];
   int yynrhs = yyr2[yyrule];
@@ -1081,7 +1159,7 @@ yy_reduce_print (yy_state_t *yyssp, YYSTYPE *yyvsp,
       YYFPRINTF (stderr, "   $%d = ", yyi + 1);
       yy_symbol_print (stderr,
                        YY_ACCESSING_SYMBOL (+yyssp[yyi + 1 - yynrhs]),
-                       &yyvsp[(yyi + 1) - (yynrhs)], input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token);
+                       &yyvsp[(yyi + 1) - (yynrhs)], input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position);
       YYFPRINTF (stderr, "\n");
     }
 }
@@ -1089,7 +1167,7 @@ yy_reduce_print (yy_state_t *yyssp, YYSTYPE *yyvsp,
 # define YY_REDUCE_PRINT(Rule)          \
 do {                                    \
   if (yydebug)                          \
-    yy_reduce_print (yyssp, yyvsp, Rule, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token); \
+    yy_reduce_print (yyssp, yyvsp, Rule, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position); \
 } while (0)
 
 /* Nonzero means print parse trace.  It is left uninitialized so that
@@ -1130,7 +1208,7 @@ int yydebug;
 
 static void
 yydestruct (const char *yymsg,
-            yysymbol_kind_t yykind, YYSTYPE *yyvaluep, const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::list<unsigned int> *branchPoints, void *scanner, int& start_token)
+            yysymbol_kind_t yykind, YYSTYPE *yyvaluep, const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::vector<std::pair<unsigned int, unsigned int>>& branchPoints, void *scanner, int& start_token, unsigned int& current_token_position)
 {
   YY_USE (yyvaluep);
   YY_USE (input);
@@ -1142,6 +1220,7 @@ yydestruct (const char *yymsg,
   YY_USE (branchPoints);
   YY_USE (scanner);
   YY_USE (start_token);
+  YY_USE (current_token_position);
   if (!yymsg)
     yymsg = "Deleting";
   YY_SYMBOL_PRINT (yymsg, yykind, yyvaluep, yylocationp);
@@ -1150,135 +1229,95 @@ yydestruct (const char *yymsg,
   switch (yykind)
     {
     case YYSYMBOL_ATOM_TOKEN: /* ATOM_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1155 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_SIMPLE_ATOM_QUERY_TOKEN: /* SIMPLE_ATOM_QUERY_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1161 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_COMPLEX_ATOM_QUERY_TOKEN: /* COMPLEX_ATOM_QUERY_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1167 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
+        break;
+
+    case YYSYMBOL_MIN_RINGSIZE_ATOM_QUERY_TOKEN: /* MIN_RINGSIZE_ATOM_QUERY_TOKEN  */
+            { delete ((*yyvaluep).atom); }
         break;
 
     case YYSYMBOL_RINGSIZE_ATOM_QUERY_TOKEN: /* RINGSIZE_ATOM_QUERY_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1173 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_RINGBOND_ATOM_QUERY_TOKEN: /* RINGBOND_ATOM_QUERY_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1179 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_IMPLICIT_H_ATOM_QUERY_TOKEN: /* IMPLICIT_H_ATOM_QUERY_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1185 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_HYB_TOKEN: /* HYB_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1191 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_HETERONEIGHBOR_ATOM_QUERY_TOKEN: /* HETERONEIGHBOR_ATOM_QUERY_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1197 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_ALIPHATIC: /* ALIPHATIC  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1203 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN: /* ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1209 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_BOND_TOKEN: /* BOND_TOKEN  */
-#line 116 "smarts.yy"
             { delete ((*yyvaluep).bond); }
-#line 1215 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_atomd: /* atomd  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1221 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_hydrogen_atom: /* hydrogen_atom  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1227 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_atom_expr: /* atom_expr  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1233 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_point_query: /* point_query  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1239 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_recursive_query: /* recursive_query  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1245 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_atom_query: /* atom_query  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1251 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_possible_range_query: /* possible_range_query  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1257 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_simple_atom: /* simple_atom  */
-#line 115 "smarts.yy"
             { delete ((*yyvaluep).atom); }
-#line 1263 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_bond_expr: /* bond_expr  */
-#line 116 "smarts.yy"
             { delete ((*yyvaluep).bond); }
-#line 1269 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_bond_query: /* bond_query  */
-#line 116 "smarts.yy"
             { delete ((*yyvaluep).bond); }
-#line 1275 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
     case YYSYMBOL_bondd: /* bondd  */
-#line 116 "smarts.yy"
             { delete ((*yyvaluep).bond); }
-#line 1281 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
         break;
 
       default:
@@ -1297,7 +1336,7 @@ yydestruct (const char *yymsg,
 `----------*/
 
 int
-yyparse (const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::list<unsigned int> *branchPoints, void *scanner, int& start_token)
+yyparse (const char *input, std::vector<RDKit::RWMol *> *molList, RDKit::Atom* &lastAtom, RDKit::Bond* &lastBond, unsigned &numAtomsParsed, unsigned &numBondsParsed, std::vector<std::pair<unsigned int, unsigned int>>& branchPoints, void *scanner, int& start_token, unsigned int& current_token_position)
 {
 /* Lookahead token kind.  */
 int yychar;
@@ -1464,7 +1503,7 @@ yybackup:
   if (yychar == YYEMPTY)
     {
       YYDPRINTF ((stderr, "Reading a token\n"));
-      yychar = yylex (&yylval, scanner, start_token);
+      yychar = yylex (&yylval, scanner, start_token, current_token_position);
     }
 
   if (yychar <= YYEOF)
@@ -1552,103 +1591,89 @@ yyreduce:
   switch (yyn)
     {
   case 2: /* meta_start: START_MOL mol  */
-#line 124 "smarts.yy"
               {
 // the molList has already been updated, no need to do anything
 }
-#line 1559 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
   case 3: /* meta_start: START_ATOM atomd EOS_TOKEN  */
-#line 127 "smarts.yy"
                              {
   lastAtom = (yyvsp[-1].atom);
   YYACCEPT;
 }
-#line 1568 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
   case 4: /* meta_start: START_ATOM bad_atom_def  */
-#line 131 "smarts.yy"
                           {
   YYABORT;
 }
-#line 1576 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
   case 5: /* meta_start: START_ATOM  */
-#line 134 "smarts.yy"
              {
   YYABORT;
 }
-#line 1584 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
   case 6: /* meta_start: START_BOND bond_expr EOS_TOKEN  */
-#line 137 "smarts.yy"
                                  {
   lastBond = (yyvsp[-1].bond);
   YYACCEPT;
 }
-#line 1593 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
   case 7: /* meta_start: START_BOND bond_expr  */
-#line 141 "smarts.yy"
                        {
   delete (yyvsp[0].bond);
   YYABORT;
 }
-#line 1602 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
   case 8: /* meta_start: START_BOND  */
-#line 145 "smarts.yy"
              {
   YYABORT;
 }
-#line 1610 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 9: /* meta_start: meta_start error EOS_TOKEN  */
-#line 148 "smarts.yy"
+  case 9: /* meta_start: meta_start BAD_CHARACTER  */
+                           {
+  yyerrok;
+  yyErrorCleanup(molList);
+  yyerror(input, molList, current_token_position, "syntax error");
+  YYABORT;
+}
+    break;
+
+  case 10: /* meta_start: meta_start error EOS_TOKEN  */
                             {
   yyerrok;
   yyErrorCleanup(molList);
   YYABORT;
 }
-#line 1620 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 10: /* meta_start: meta_start EOS_TOKEN  */
-#line 153 "smarts.yy"
+  case 11: /* meta_start: meta_start EOS_TOKEN  */
                        {
   YYACCEPT;
 }
-#line 1628 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 11: /* meta_start: error EOS_TOKEN  */
-#line 156 "smarts.yy"
+  case 12: /* meta_start: error EOS_TOKEN  */
                   {
   yyerrok;
   yyErrorCleanup(molList);
   YYABORT;
 }
-#line 1638 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 15: /* bad_atom_def: atom_expr  */
-#line 167 "smarts.yy"
+  case 16: /* bad_atom_def: atom_expr  */
             {
   delete (yyvsp[0].atom);
   YYABORT;
 }
-#line 1647 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 16: /* mol: atomd  */
-#line 175 "smarts.yy"
+  case 17: /* mol: atomd  */
            {
   int sz     = molList->size();
   molList->resize( sz + 1);
@@ -1658,11 +1683,9 @@ yyreduce:
   //delete $1;
   (yyval.moli) = sz;
 }
-#line 1661 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 17: /* mol: mol atomd  */
-#line 184 "smarts.yy"
+  case 18: /* mol: mol atomd  */
                   {
   RWMol *mp = (*molList)[(yyval.moli)];
   Atom *a1 = mp->getActiveAtom();
@@ -1676,11 +1699,9 @@ yyreduce:
   newB->setProp("_cxsmilesBondIdx",numBondsParsed++);
   mp->addBond(newB,true);
 }
-#line 1679 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 18: /* mol: mol bond_expr atomd  */
-#line 198 "smarts.yy"
+  case 19: /* mol: mol bond_expr atomd  */
                        {
   RWMol *mp = (*molList)[(yyval.moli)];
   int atomIdx1 = mp->getActiveAtom()->getIdx();
@@ -1701,21 +1722,17 @@ yyreduce:
   mp->addBond((yyvsp[-1].bond));
   delete (yyvsp[-1].bond);
 }
-#line 1704 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 19: /* mol: mol SEPARATOR_TOKEN atomd  */
-#line 219 "smarts.yy"
+  case 20: /* mol: mol SEPARATOR_TOKEN atomd  */
                             {
   RWMol *mp = (*molList)[(yyval.moli)];
   (yyvsp[0].atom)->setProp(RDKit::common_properties::_SmilesStart,1,true);
   mp->addAtom((yyvsp[0].atom),true,true);
 }
-#line 1714 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 20: /* mol: mol ring_number  */
-#line 225 "smarts.yy"
+  case 21: /* mol: mol ring_number  */
                   {
   RWMol * mp = (*molList)[(yyval.moli)];
   Atom *atom=mp->getActiveAtom();
@@ -1739,11 +1756,9 @@ yyreduce:
   atom->setProp(RDKit::common_properties::_RingClosures,tmp);
 
 }
-#line 1742 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 21: /* mol: mol bond_expr ring_number  */
-#line 249 "smarts.yy"
+  case 22: /* mol: mol bond_expr ring_number  */
                             {
   RWMol * mp = (*molList)[(yyval.moli)];
   Atom *atom=mp->getActiveAtom();
@@ -1764,12 +1779,10 @@ yyreduce:
   atom->setProp(RDKit::common_properties::_RingClosures,tmp);
 
 }
-#line 1767 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 22: /* mol: mol GROUP_OPEN_TOKEN atomd  */
-#line 270 "smarts.yy"
-                             {
+  case 23: /* mol: mol branch_open_token atomd  */
+                              {
   RWMol *mp = (*molList)[(yyval.moli)];
   Atom *a1 = mp->getActiveAtom();
   int atomIdx1=a1->getIdx();
@@ -1783,14 +1796,12 @@ yyreduce:
   mp->addBond(newB);
   delete newB;
 
-  branchPoints->push_back(atomIdx1);
+  branchPoints.push_back({atomIdx1, (yyvsp[-1].ival)});
 }
-#line 1788 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 23: /* mol: mol GROUP_OPEN_TOKEN bond_expr atomd  */
-#line 287 "smarts.yy"
-                                        {
+  case 24: /* mol: mol branch_open_token bond_expr atomd  */
+                                         {
   RWMol *mp = (*molList)[(yyval.moli)];
   int atomIdx1 = mp->getActiveAtom()->getIdx();
   int atomIdx2 = mp->addAtom((yyvsp[0].atom),true,true);
@@ -1808,74 +1819,60 @@ yyreduce:
   }
   (yyvsp[-1].bond)->setProp("_cxsmilesBondIdx",numBondsParsed++);
   mp->addBond((yyvsp[-1].bond),true);
-  branchPoints->push_back(atomIdx1);
+  branchPoints.push_back({atomIdx1, (yyvsp[-2].ival)});
 
 }
-#line 1814 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 24: /* mol: mol GROUP_CLOSE_TOKEN  */
-#line 310 "smarts.yy"
+  case 25: /* mol: mol GROUP_CLOSE_TOKEN  */
                         {
-  if(branchPoints->empty()){
-     yyerror(input,molList,branchPoints,scanner,start_token,"extra close parentheses");
+  if(branchPoints.empty()){
+     yyerror(input,molList,branchPoints,scanner,start_token, current_token_position, "extra close parentheses");
      yyErrorCleanup(molList);
      YYABORT;
   }
   RWMol *mp = (*molList)[(yyval.moli)];
-  mp->setActiveAtom(branchPoints->back());
-  branchPoints->pop_back();
+  mp->setActiveAtom(branchPoints.back().first);
+  branchPoints.pop_back();
 }
-#line 1829 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 27: /* atomd: ATOM_OPEN_TOKEN atom_expr ATOM_CLOSE_TOKEN  */
-#line 327 "smarts.yy"
+  case 28: /* atomd: ATOM_OPEN_TOKEN atom_expr ATOM_CLOSE_TOKEN  */
 {
   (yyval.atom) = (yyvsp[-1].atom);
 }
-#line 1837 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 28: /* atomd: ATOM_OPEN_TOKEN atom_expr COLON_TOKEN number ATOM_CLOSE_TOKEN  */
-#line 331 "smarts.yy"
+  case 29: /* atomd: ATOM_OPEN_TOKEN atom_expr COLON_TOKEN number ATOM_CLOSE_TOKEN  */
 {
   (yyval.atom) = (yyvsp[-3].atom);
   (yyval.atom)->setProp(RDKit::common_properties::molAtomMapNumber,(yyvsp[-1].ival));
 }
-#line 1846 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 29: /* hydrogen_atom: ATOM_OPEN_TOKEN H_TOKEN ATOM_CLOSE_TOKEN  */
-#line 354 "smarts.yy"
+  case 30: /* hydrogen_atom: ATOM_OPEN_TOKEN H_TOKEN ATOM_CLOSE_TOKEN  */
 {
   (yyval.atom) = new QueryAtom(1);
 }
-#line 1854 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 30: /* hydrogen_atom: ATOM_OPEN_TOKEN H_TOKEN COLON_TOKEN number ATOM_CLOSE_TOKEN  */
-#line 358 "smarts.yy"
+  case 31: /* hydrogen_atom: ATOM_OPEN_TOKEN H_TOKEN COLON_TOKEN number ATOM_CLOSE_TOKEN  */
 {
   (yyval.atom) = new QueryAtom(1);
   (yyval.atom)->setProp(RDKit::common_properties::molAtomMapNumber,(yyvsp[-1].ival));
 }
-#line 1863 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 31: /* hydrogen_atom: ATOM_OPEN_TOKEN number H_TOKEN ATOM_CLOSE_TOKEN  */
-#line 362 "smarts.yy"
+  case 32: /* hydrogen_atom: ATOM_OPEN_TOKEN number H_TOKEN ATOM_CLOSE_TOKEN  */
                                                   {
   QueryAtom *newQ = new QueryAtom(1);
   newQ->setIsotope((yyvsp[-2].ival));
   newQ->expandQuery(makeAtomIsotopeQuery((yyvsp[-2].ival)),Queries::COMPOSITE_AND,true);
   (yyval.atom)=newQ;
 }
-#line 1874 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 32: /* hydrogen_atom: ATOM_OPEN_TOKEN number H_TOKEN COLON_TOKEN number ATOM_CLOSE_TOKEN  */
-#line 368 "smarts.yy"
+  case 33: /* hydrogen_atom: ATOM_OPEN_TOKEN number H_TOKEN COLON_TOKEN number ATOM_CLOSE_TOKEN  */
                                                                      {
   QueryAtom *newQ = new QueryAtom(1);
   newQ->setIsotope((yyvsp[-4].ival));
@@ -1884,143 +1881,121 @@ yyreduce:
 
   (yyval.atom)=newQ;
 }
-#line 1887 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 33: /* hydrogen_atom: ATOM_OPEN_TOKEN H_TOKEN charge_spec ATOM_CLOSE_TOKEN  */
-#line 377 "smarts.yy"
+  case 34: /* hydrogen_atom: ATOM_OPEN_TOKEN H_TOKEN charge_spec ATOM_CLOSE_TOKEN  */
                                                        {
   QueryAtom *newQ = new QueryAtom(1);
   newQ->setFormalCharge((yyvsp[-1].ival));
+  newQ->getFlags() |= SMARTS_CHARGE_MASK;
   newQ->expandQuery(makeAtomFormalChargeQuery((yyvsp[-1].ival)),Queries::COMPOSITE_AND,true);
   (yyval.atom)=newQ;
 }
-#line 1898 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 34: /* hydrogen_atom: ATOM_OPEN_TOKEN H_TOKEN charge_spec COLON_TOKEN number ATOM_CLOSE_TOKEN  */
-#line 383 "smarts.yy"
+  case 35: /* hydrogen_atom: ATOM_OPEN_TOKEN H_TOKEN charge_spec COLON_TOKEN number ATOM_CLOSE_TOKEN  */
                                                                           {
   QueryAtom *newQ = new QueryAtom(1);
   newQ->setFormalCharge((yyvsp[-3].ival));
+  newQ->getFlags() |= SMARTS_CHARGE_MASK;
   newQ->expandQuery(makeAtomFormalChargeQuery((yyvsp[-3].ival)),Queries::COMPOSITE_AND,true);
   newQ->setProp(RDKit::common_properties::molAtomMapNumber,(yyvsp[-1].ival));
 
   (yyval.atom)=newQ;
 }
-#line 1911 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 35: /* hydrogen_atom: ATOM_OPEN_TOKEN number H_TOKEN charge_spec ATOM_CLOSE_TOKEN  */
-#line 391 "smarts.yy"
+  case 36: /* hydrogen_atom: ATOM_OPEN_TOKEN number H_TOKEN charge_spec ATOM_CLOSE_TOKEN  */
                                                               {
   QueryAtom *newQ = new QueryAtom(1);
   newQ->setIsotope((yyvsp[-3].ival));
   newQ->setFormalCharge((yyvsp[-1].ival));
+  newQ->getFlags() |= SMARTS_CHARGE_MASK;
   newQ->expandQuery(makeAtomIsotopeQuery((yyvsp[-3].ival)),Queries::COMPOSITE_AND,true);
   newQ->expandQuery(makeAtomFormalChargeQuery((yyvsp[-1].ival)),Queries::COMPOSITE_AND,true);
   (yyval.atom)=newQ;
 }
-#line 1924 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 36: /* hydrogen_atom: ATOM_OPEN_TOKEN number H_TOKEN charge_spec COLON_TOKEN number ATOM_CLOSE_TOKEN  */
-#line 399 "smarts.yy"
+  case 37: /* hydrogen_atom: ATOM_OPEN_TOKEN number H_TOKEN charge_spec COLON_TOKEN number ATOM_CLOSE_TOKEN  */
                                                                                  {
   QueryAtom *newQ = new QueryAtom(1);
   newQ->setIsotope((yyvsp[-5].ival));
   newQ->setFormalCharge((yyvsp[-3].ival));
+  newQ->getFlags() |= SMARTS_CHARGE_MASK;
   newQ->expandQuery(makeAtomIsotopeQuery((yyvsp[-5].ival)),Queries::COMPOSITE_AND,true);
   newQ->expandQuery(makeAtomFormalChargeQuery((yyvsp[-3].ival)),Queries::COMPOSITE_AND,true);
   newQ->setProp(RDKit::common_properties::molAtomMapNumber,(yyvsp[-1].ival));
 
   (yyval.atom)=newQ;
 }
-#line 1939 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 37: /* atom_expr: atom_expr AND_TOKEN atom_expr  */
-#line 412 "smarts.yy"
+  case 38: /* atom_expr: atom_expr AND_TOKEN atom_expr  */
                                          {
   (yyvsp[-2].atom)->expandQuery((yyvsp[0].atom)->getQuery()->copy(),Queries::COMPOSITE_AND,true);
-  if((yyvsp[-2].atom)->getChiralTag()==Atom::CHI_UNSPECIFIED) (yyvsp[-2].atom)->setChiralTag((yyvsp[0].atom)->getChiralTag());
+  if ((yyvsp[-2].atom)->getChiralTag()==Atom::CHI_UNSPECIFIED) { (yyvsp[-2].atom)->setChiralTag((yyvsp[0].atom)->getChiralTag()); }
   SmilesParseOps::ClearAtomChemicalProps((yyvsp[-2].atom));
   delete (yyvsp[0].atom);
+  (yyval.atom) = (yyvsp[-2].atom);
 }
-#line 1950 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 38: /* atom_expr: atom_expr OR_TOKEN atom_expr  */
-#line 418 "smarts.yy"
+  case 39: /* atom_expr: atom_expr OR_TOKEN atom_expr  */
                                {
   (yyvsp[-2].atom)->expandQuery((yyvsp[0].atom)->getQuery()->copy(),Queries::COMPOSITE_OR,true);
-  if((yyvsp[-2].atom)->getChiralTag()==Atom::CHI_UNSPECIFIED) (yyvsp[-2].atom)->setChiralTag((yyvsp[0].atom)->getChiralTag());
+  if ((yyvsp[-2].atom)->getChiralTag()==Atom::CHI_UNSPECIFIED) { (yyvsp[-2].atom)->setChiralTag((yyvsp[0].atom)->getChiralTag()); }
   SmilesParseOps::ClearAtomChemicalProps((yyvsp[-2].atom));
   (yyvsp[-2].atom)->setAtomicNum(0);
   delete (yyvsp[0].atom);
+  (yyval.atom) = (yyvsp[-2].atom);
 }
-#line 1962 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 39: /* atom_expr: atom_expr SEMI_TOKEN atom_expr  */
-#line 425 "smarts.yy"
+  case 40: /* atom_expr: atom_expr SEMI_TOKEN atom_expr  */
                                  {
   (yyvsp[-2].atom)->expandQuery((yyvsp[0].atom)->getQuery()->copy(),Queries::COMPOSITE_AND,true);
-  if((yyvsp[-2].atom)->getChiralTag()==Atom::CHI_UNSPECIFIED) (yyvsp[-2].atom)->setChiralTag((yyvsp[0].atom)->getChiralTag());
+  if ((yyvsp[-2].atom)->getChiralTag()==Atom::CHI_UNSPECIFIED) { (yyvsp[-2].atom)->setChiralTag((yyvsp[0].atom)->getChiralTag()); }
   SmilesParseOps::ClearAtomChemicalProps((yyvsp[-2].atom));
   delete (yyvsp[0].atom);
+  (yyval.atom) = (yyvsp[-2].atom);
 }
-#line 1973 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 40: /* atom_expr: atom_expr point_query  */
-#line 431 "smarts.yy"
+  case 41: /* atom_expr: atom_expr point_query  */
                         {
-  (yyvsp[-1].atom)->expandQuery((yyvsp[0].atom)->getQuery()->copy(),Queries::COMPOSITE_AND,true);
-  if((yyvsp[-1].atom)->getChiralTag()==Atom::CHI_UNSPECIFIED) (yyvsp[-1].atom)->setChiralTag((yyvsp[0].atom)->getChiralTag());
-  if((yyvsp[0].atom)->getNumExplicitHs()){
-    if(!(yyvsp[-1].atom)->getNumExplicitHs()){
-      (yyvsp[-1].atom)->setNumExplicitHs((yyvsp[0].atom)->getNumExplicitHs());
-      (yyvsp[-1].atom)->setNoImplicit(true);
-    } else if((yyvsp[-1].atom)->getNumExplicitHs()!=(yyvsp[0].atom)->getNumExplicitHs()){
-      // conflicting queries...
-      (yyvsp[-1].atom)->setNumExplicitHs(0);
-      (yyvsp[-1].atom)->setNoImplicit(false);
-    }
-  }
-  if((yyvsp[0].atom)->getFormalCharge()){
-    if(!(yyvsp[-1].atom)->getFormalCharge()){
-      (yyvsp[-1].atom)->setFormalCharge((yyvsp[0].atom)->getFormalCharge());
-    } else if((yyvsp[-1].atom)->getFormalCharge()!=(yyvsp[0].atom)->getFormalCharge()){
-      // conflicting queries...
-      (yyvsp[-1].atom)->setFormalCharge(0);
-    }
-  }
+  atom_expr_and_point_query((yyvsp[-1].atom), (yyvsp[0].atom));
   delete (yyvsp[0].atom);
+  (yyval.atom) = (yyvsp[-1].atom);
 }
-#line 2001 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 42: /* point_query: NOT_TOKEN point_query  */
-#line 457 "smarts.yy"
+  case 42: /* atom_expr: atom_expr AND_TOKEN point_query  */
+                                  {
+  atom_expr_and_point_query((yyvsp[-2].atom), (yyvsp[0].atom));
+  delete (yyvsp[0].atom);
+  (yyval.atom) = (yyvsp[-2].atom);
+}
+    break;
+
+  case 44: /* point_query: NOT_TOKEN point_query  */
                                    {
   (yyvsp[0].atom)->getQuery()->setNegation(!((yyvsp[0].atom)->getQuery()->getNegation()));
   (yyvsp[0].atom)->setAtomicNum(0);
   SmilesParseOps::ClearAtomChemicalProps((yyvsp[0].atom));
   (yyval.atom) = (yyvsp[0].atom);
 }
-#line 2012 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 45: /* recursive_query: BEGIN_RECURSE mol END_RECURSE  */
-#line 468 "smarts.yy"
+  case 47: /* recursive_query: BEGIN_RECURSE mol END_RECURSE  */
                                                {
   // this is a recursive SMARTS expression
+  RWMol *molP = (*molList)[(yyvsp[-1].moli)];
+  // close rings, normalize chirality and bond types, clear bookmarks:
+  // (do this before allocating qA: FinishMol can throw)
+  SmilesParseOps::FinishMol(molP);
   QueryAtom *qA = new QueryAtom();
   //  FIX: there's maybe a leak here
-  RWMol *molP = (*molList)[(yyvsp[-1].moli)];
-  // close any rings in the molecule:
-  SmilesParseOps::CloseMolRings(molP,0);
 
   //molP->debugMol(std::cout);
   qA->setQuery(new RecursiveStructureQuery(molP));
@@ -2031,22 +2006,21 @@ yyreduce:
   }
   (yyval.atom) = qA;
 }
-#line 2034 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 46: /* recursive_query: BEGIN_RECURSE mol END_RECURSE UNDERSCORE_TOKEN nonzero_number  */
-#line 485 "smarts.yy"
+  case 48: /* recursive_query: BEGIN_RECURSE mol END_RECURSE UNDERSCORE_TOKEN nonzero_number  */
                                                                 {
   // UNDOCUMENTED EXTENSION:
   // this is a recursive SMARTS expression with a serial number
   // please don't write your own SMARTS that include this extension:
   // the RDKit smarts parsing code will automatically insert serial
   // numbers for recursive smarts patterns.
+  RWMol *molP = (*molList)[(yyvsp[-3].moli)];
+  // close rings, normalize chirality and bond types, clear bookmarks:
+  // (do this before allocating qA: FinishMol can throw)
+  SmilesParseOps::FinishMol(molP);
   QueryAtom *qA = new QueryAtom();
   //  FIX: there's maybe a leak here
-  RWMol *molP = (*molList)[(yyvsp[-3].moli)];
-  // close any rings in the molecule:
-  SmilesParseOps::CloseMolRings(molP,0);
 
   //molP->debugMol(std::cout);
   qA->setQuery(new RecursiveStructureQuery(molP,(yyvsp[0].ival)));
@@ -2057,210 +2031,230 @@ yyreduce:
   }
   (yyval.atom) = qA;
 }
-#line 2060 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 48: /* atom_query: number simple_atom  */
-#line 510 "smarts.yy"
+  case 50: /* atom_query: number simple_atom  */
                      {
   (yyvsp[0].atom)->setIsotope((yyvsp[-1].ival));
   (yyvsp[0].atom)->expandQuery(makeAtomIsotopeQuery((yyvsp[-1].ival)),Queries::COMPOSITE_AND,true);
   (yyval.atom)=(yyvsp[0].atom);
 }
-#line 2070 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 50: /* atom_query: number ATOM_TOKEN  */
-#line 516 "smarts.yy"
+  case 52: /* atom_query: number ATOM_TOKEN  */
                     {
   (yyvsp[0].atom)->setIsotope((yyvsp[-1].ival));
   (yyvsp[0].atom)->expandQuery(makeAtomIsotopeQuery((yyvsp[-1].ival)),Queries::COMPOSITE_AND,true);
   (yyval.atom)=(yyvsp[0].atom);
 }
-#line 2080 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 51: /* atom_query: HASH_TOKEN number  */
-#line 521 "smarts.yy"
+  case 53: /* atom_query: HASH_TOKEN number  */
                     { (yyval.atom) = new QueryAtom((yyvsp[0].ival)); }
-#line 2086 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 52: /* atom_query: number HASH_TOKEN number  */
-#line 522 "smarts.yy"
+  case 54: /* atom_query: number HASH_TOKEN number  */
                            {
   (yyval.atom) = new QueryAtom((yyvsp[0].ival));
   (yyval.atom)->setIsotope((yyvsp[-2].ival));
   (yyval.atom)->expandQuery(makeAtomIsotopeQuery((yyvsp[-2].ival)),Queries::COMPOSITE_AND,true);
 }
-#line 2096 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 59: /* atom_query: COMPLEX_ATOM_QUERY_TOKEN number  */
-#line 533 "smarts.yy"
+  case 62: /* atom_query: COMPLEX_ATOM_QUERY_TOKEN number  */
                                   {
   static_cast<ATOM_EQUALS_QUERY *>((yyvsp[-1].atom)->getQuery())->setVal((yyvsp[0].ival));
+  (yyval.atom) = (yyvsp[-1].atom);
 }
-#line 2104 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 60: /* atom_query: HETERONEIGHBOR_ATOM_QUERY_TOKEN number  */
-#line 536 "smarts.yy"
+  case 63: /* atom_query: HETERONEIGHBOR_ATOM_QUERY_TOKEN number  */
                                          {
   (yyvsp[-1].atom)->setQuery(makeAtomNumHeteroatomNbrsQuery((yyvsp[0].ival)));
+  (yyval.atom) = (yyvsp[-1].atom);
 }
-#line 2112 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 61: /* atom_query: ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN number  */
-#line 539 "smarts.yy"
+  case 64: /* atom_query: ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN number  */
                                                   {
   (yyvsp[-1].atom)->setQuery(makeAtomNumAliphaticHeteroatomNbrsQuery((yyvsp[0].ival)));
+  (yyval.atom) = (yyvsp[-1].atom);
 }
-#line 2120 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 62: /* atom_query: RINGSIZE_ATOM_QUERY_TOKEN number  */
-#line 542 "smarts.yy"
-                                   {
+  case 65: /* atom_query: MIN_RINGSIZE_ATOM_QUERY_TOKEN number  */
+                                       {
   (yyvsp[-1].atom)->setQuery(makeAtomMinRingSizeQuery((yyvsp[0].ival)));
+  (yyval.atom) = (yyvsp[-1].atom);
 }
-#line 2128 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 63: /* atom_query: RINGBOND_ATOM_QUERY_TOKEN number  */
-#line 545 "smarts.yy"
+  case 66: /* atom_query: RINGSIZE_ATOM_QUERY_TOKEN number  */
+                                   {
+  (yyvsp[-1].atom)->setQuery(makeAtomInRingOfSizeQuery((yyvsp[0].ival)));
+  (yyval.atom) = (yyvsp[-1].atom);
+}
+    break;
+
+  case 67: /* atom_query: RINGBOND_ATOM_QUERY_TOKEN number  */
                                    {
   (yyvsp[-1].atom)->setQuery(makeAtomRingBondCountQuery((yyvsp[0].ival)));
+  (yyval.atom) = (yyvsp[-1].atom);
 }
-#line 2136 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 64: /* atom_query: IMPLICIT_H_ATOM_QUERY_TOKEN number  */
-#line 548 "smarts.yy"
+  case 68: /* atom_query: IMPLICIT_H_ATOM_QUERY_TOKEN number  */
                                      {
   (yyvsp[-1].atom)->setQuery(makeAtomImplicitHCountQuery((yyvsp[0].ival)));
+  (yyval.atom) = (yyvsp[-1].atom);
 }
-#line 2144 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 65: /* atom_query: possible_range_query RANGE_OPEN_TOKEN MINUS_TOKEN number RANGE_CLOSE_TOKEN  */
-#line 551 "smarts.yy"
+  case 69: /* atom_query: possible_range_query RANGE_OPEN_TOKEN MINUS_TOKEN number RANGE_CLOSE_TOKEN  */
                                                                              {
   ATOM_EQUALS_QUERY *oq = static_cast<ATOM_EQUALS_QUERY *>((yyvsp[-4].atom)->getQuery());
   ATOM_GREATEREQUAL_QUERY *nq = makeAtomSimpleQuery<ATOM_GREATEREQUAL_QUERY>((yyvsp[-1].ival),oq->getDataFunc(),
     std::string("greater_")+oq->getDescription());
   (yyvsp[-4].atom)->setQuery(nq);
+  (yyval.atom) = (yyvsp[-4].atom);
 }
-#line 2155 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 66: /* atom_query: possible_range_query RANGE_OPEN_TOKEN number MINUS_TOKEN RANGE_CLOSE_TOKEN  */
-#line 557 "smarts.yy"
+  case 70: /* atom_query: possible_range_query RANGE_OPEN_TOKEN number MINUS_TOKEN RANGE_CLOSE_TOKEN  */
                                                                              {
   ATOM_EQUALS_QUERY *oq = static_cast<ATOM_EQUALS_QUERY *>((yyvsp[-4].atom)->getQuery());
   ATOM_LESSEQUAL_QUERY *nq = makeAtomSimpleQuery<ATOM_LESSEQUAL_QUERY>((yyvsp[-2].ival),oq->getDataFunc(),
     std::string("less_")+oq->getDescription());
   (yyvsp[-4].atom)->setQuery(nq);
+  (yyval.atom) = (yyvsp[-4].atom);
 }
-#line 2166 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 67: /* atom_query: possible_range_query RANGE_OPEN_TOKEN number MINUS_TOKEN number RANGE_CLOSE_TOKEN  */
-#line 563 "smarts.yy"
+  case 71: /* atom_query: possible_range_query RANGE_OPEN_TOKEN number MINUS_TOKEN number RANGE_CLOSE_TOKEN  */
                                                                                     {
   ATOM_EQUALS_QUERY *oq = static_cast<ATOM_EQUALS_QUERY *>((yyvsp[-5].atom)->getQuery());
   ATOM_RANGE_QUERY *nq = makeAtomRangeQuery((yyvsp[-3].ival),(yyvsp[-1].ival),false,false,
     oq->getDataFunc(),
     std::string("range_")+oq->getDescription());
   (yyvsp[-5].atom)->setQuery(nq);
+  (yyval.atom) = (yyvsp[-5].atom);
 }
-#line 2178 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 68: /* atom_query: number H_TOKEN  */
-#line 570 "smarts.yy"
+  case 72: /* atom_query: RINGSIZE_ATOM_QUERY_TOKEN RANGE_OPEN_TOKEN MINUS_TOKEN number RANGE_CLOSE_TOKEN  */
+                                                                                  {
+  int lv = -1;
+  int uv = (yyvsp[-1].ival);
+  ATOM_GREATEREQUAL_QUERY *nq = makeAtomSimpleQuery<ATOM_GREATEREQUAL_QUERY>(uv,[lv,uv](Atom const *at) {
+            return queryAtomIsInRingOfSize(at, lv, uv);
+          },std::string("greater_AtomRingSize"));
+  (yyvsp[-4].atom)->setQuery(nq);
+  (yyval.atom) = (yyvsp[-4].atom);
+}
+    break;
+
+  case 73: /* atom_query: RINGSIZE_ATOM_QUERY_TOKEN RANGE_OPEN_TOKEN number MINUS_TOKEN RANGE_CLOSE_TOKEN  */
+                                                                                  {
+  int lv = (yyvsp[-2].ival);
+  int uv = -1;
+  ATOM_LESSEQUAL_QUERY *nq = makeAtomSimpleQuery<ATOM_LESSEQUAL_QUERY>(lv,[lv,uv](Atom const *at) {
+            return queryAtomIsInRingOfSize(at, lv, uv);
+          },std::string("less_AtomRingSize"));
+  (yyvsp[-4].atom)->setQuery(nq);
+  (yyval.atom) = (yyvsp[-4].atom);
+}
+    break;
+
+  case 74: /* atom_query: RINGSIZE_ATOM_QUERY_TOKEN RANGE_OPEN_TOKEN number MINUS_TOKEN number RANGE_CLOSE_TOKEN  */
+                                                                                         {
+  int lv = (yyvsp[-3].ival);
+  int uv = (yyvsp[-1].ival);
+  ATOM_RANGE_QUERY *nq = makeAtomRangeQuery(lv,uv,false,false,[lv,uv](Atom const *at) {
+            return queryAtomIsInRingOfSize(at, lv, uv);
+          },std::string("range_AtomRingSize"));
+  (yyvsp[-5].atom)->setQuery(nq);
+  (yyval.atom) = (yyvsp[-5].atom);
+}
+    break;
+
+  case 75: /* atom_query: number H_TOKEN  */
                  {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomIsotopeQuery((yyvsp[-1].ival)));
   newQ->setIsotope((yyvsp[-1].ival));
   newQ->expandQuery(makeAtomHCountQuery(1),Queries::COMPOSITE_AND,true);
   newQ->setNumExplicitHs(1);
+  newQ->setNoImplicit(true);
+  newQ->getFlags() |= SMARTS_H_MASK;
   (yyval.atom)=newQ;
 }
-#line 2191 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 69: /* atom_query: number H_TOKEN number  */
-#line 578 "smarts.yy"
+  case 76: /* atom_query: number H_TOKEN number  */
                         {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomIsotopeQuery((yyvsp[-2].ival)));
   newQ->setIsotope((yyvsp[-2].ival));
   newQ->expandQuery(makeAtomHCountQuery((yyvsp[0].ival)),Queries::COMPOSITE_AND,true);
   newQ->setNumExplicitHs((yyvsp[0].ival));
+  newQ->setNoImplicit(true);
+  newQ->getFlags() |= SMARTS_H_MASK;
   (yyval.atom)=newQ;
 }
-#line 2204 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 70: /* atom_query: H_TOKEN number  */
-#line 586 "smarts.yy"
+  case 77: /* atom_query: H_TOKEN number  */
                  {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomHCountQuery((yyvsp[0].ival)));
   newQ->setNumExplicitHs((yyvsp[0].ival));
+  newQ->setNoImplicit(true);
+  newQ->getFlags() |= SMARTS_H_MASK;
   (yyval.atom)=newQ;
+  
 }
-#line 2215 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 71: /* atom_query: H_TOKEN  */
-#line 592 "smarts.yy"
+  case 78: /* atom_query: H_TOKEN  */
           {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomHCountQuery(1));
   newQ->setNumExplicitHs(1);
+  newQ->setNoImplicit(true);
+  newQ->getFlags() |= SMARTS_H_MASK;
   (yyval.atom)=newQ;
 }
-#line 2226 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 72: /* atom_query: charge_spec  */
-#line 598 "smarts.yy"
+  case 79: /* atom_query: charge_spec  */
               {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomFormalChargeQuery((yyvsp[0].ival)));
   newQ->setFormalCharge((yyvsp[0].ival));
+  newQ->getFlags() |= SMARTS_CHARGE_MASK;
   (yyval.atom)=newQ;
 }
-#line 2237 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 73: /* atom_query: AT_TOKEN AT_TOKEN  */
-#line 604 "smarts.yy"
+  case 80: /* atom_query: AT_TOKEN AT_TOKEN  */
                     {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomNullQuery());
   newQ->setChiralTag(Atom::CHI_TETRAHEDRAL_CW);
   (yyval.atom)=newQ;
 }
-#line 2248 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 74: /* atom_query: AT_TOKEN  */
-#line 610 "smarts.yy"
+  case 81: /* atom_query: AT_TOKEN  */
            {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomNullQuery());
   newQ->setChiralTag(Atom::CHI_TETRAHEDRAL_CCW);
   (yyval.atom)=newQ;
 }
-#line 2259 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 75: /* atom_query: CHI_CLASS_TOKEN  */
-#line 616 "smarts.yy"
+  case 82: /* atom_query: CHI_CLASS_TOKEN  */
                   {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomNullQuery());
@@ -2268,93 +2262,85 @@ yyreduce:
   newQ->setProp(common_properties::_chiralPermutation,0);
   (yyval.atom)=newQ;
 }
-#line 2271 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 76: /* atom_query: CHI_CLASS_TOKEN number  */
-#line 623 "smarts.yy"
+  case 83: /* atom_query: CHI_CLASS_TOKEN number  */
                          {
+  if((yyvsp[0].ival)==0){
+    yyerror(input,molList,branchPoints,scanner,start_token, current_token_position,
+            "chiral permutation cannot be zero");
+    yyErrorCleanup(molList);
+    YYABORT;
+  }
+
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomNullQuery());
   newQ->setChiralTag((yyvsp[-1].chiraltype));
   newQ->setProp(common_properties::_chiralPermutation,(yyvsp[0].ival));
   (yyval.atom)=newQ;
 }
-#line 2283 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 78: /* atom_query: number  */
-#line 631 "smarts.yy"
+  case 85: /* atom_query: number  */
          {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomIsotopeQuery((yyvsp[0].ival)));
   (yyval.atom)=newQ;
 }
-#line 2293 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 80: /* possible_range_query: HETERONEIGHBOR_ATOM_QUERY_TOKEN  */
-#line 639 "smarts.yy"
+  case 87: /* possible_range_query: HETERONEIGHBOR_ATOM_QUERY_TOKEN  */
                                   {
   (yyvsp[0].atom)->setQuery(makeAtomNumHeteroatomNbrsQuery(0));
+  (yyval.atom) = (yyvsp[0].atom);
 }
-#line 2301 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 81: /* possible_range_query: ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN  */
-#line 642 "smarts.yy"
+  case 88: /* possible_range_query: ALIPHATICHETERONEIGHBOR_ATOM_QUERY_TOKEN  */
                                            {
   (yyvsp[0].atom)->setQuery(makeAtomNumAliphaticHeteroatomNbrsQuery(0));
+  (yyval.atom) = (yyvsp[0].atom);
 }
-#line 2309 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 82: /* possible_range_query: RINGSIZE_ATOM_QUERY_TOKEN  */
-#line 645 "smarts.yy"
-                            {
+  case 89: /* possible_range_query: MIN_RINGSIZE_ATOM_QUERY_TOKEN  */
+                                {
   (yyvsp[0].atom)->setQuery(makeAtomMinRingSizeQuery(5)); // this is going to be ignored anyway
+  (yyval.atom) = (yyvsp[0].atom);
 }
-#line 2317 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 83: /* possible_range_query: RINGBOND_ATOM_QUERY_TOKEN  */
-#line 648 "smarts.yy"
+  case 90: /* possible_range_query: RINGBOND_ATOM_QUERY_TOKEN  */
                             {
   (yyvsp[0].atom)->setQuery(makeAtomRingBondCountQuery(0));
+  (yyval.atom) = (yyvsp[0].atom);
 }
-#line 2325 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 84: /* possible_range_query: IMPLICIT_H_ATOM_QUERY_TOKEN  */
-#line 651 "smarts.yy"
+  case 91: /* possible_range_query: IMPLICIT_H_ATOM_QUERY_TOKEN  */
                               {
   (yyvsp[0].atom)->setQuery(makeAtomImplicitHCountQuery(0));
+  (yyval.atom) = (yyvsp[0].atom);
 }
-#line 2333 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 85: /* possible_range_query: PLUS_TOKEN  */
-#line 654 "smarts.yy"
+  case 92: /* possible_range_query: PLUS_TOKEN  */
              {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomFormalChargeQuery(0));
   (yyval.atom) = newQ;
 }
-#line 2343 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 86: /* possible_range_query: MINUS_TOKEN  */
-#line 659 "smarts.yy"
+  case 93: /* possible_range_query: MINUS_TOKEN  */
               {
   QueryAtom *newQ = new QueryAtom();
   newQ->setQuery(makeAtomNegativeFormalChargeQuery(0));
   (yyval.atom) = newQ;
 }
-#line 2353 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 87: /* simple_atom: ORGANIC_ATOM_TOKEN  */
-#line 667 "smarts.yy"
+  case 94: /* simple_atom: ORGANIC_ATOM_TOKEN  */
                                    {
   //
   // This construction (and some others) may seem odd, but the
@@ -2367,193 +2353,188 @@ yyreduce:
   (yyval.atom) = new QueryAtom((yyvsp[0].ival));
   (yyval.atom)->setQuery(makeAtomTypeQuery((yyvsp[0].ival),false));
 }
-#line 2370 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 88: /* simple_atom: AROMATIC_ATOM_TOKEN  */
-#line 679 "smarts.yy"
+  case 95: /* simple_atom: AROMATIC_ATOM_TOKEN  */
                       {
   (yyval.atom) = new QueryAtom((yyvsp[0].ival));
   (yyval.atom)->setIsAromatic(true);
   (yyval.atom)->setQuery(makeAtomTypeQuery((yyvsp[0].ival),true));
 }
-#line 2380 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 90: /* bond_expr: bond_expr AND_TOKEN bond_expr  */
-#line 689 "smarts.yy"
+  case 97: /* bond_expr: bond_expr AND_TOKEN bond_expr  */
                                         {
   (yyvsp[-2].bond)->expandQuery((yyvsp[0].bond)->getQuery()->copy(),Queries::COMPOSITE_AND,true);
   delete (yyvsp[0].bond);
+  (yyval.bond) = (yyvsp[-2].bond);
 }
-#line 2389 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 91: /* bond_expr: bond_expr OR_TOKEN bond_expr  */
-#line 693 "smarts.yy"
+  case 98: /* bond_expr: bond_expr OR_TOKEN bond_expr  */
                                {
   (yyvsp[-2].bond)->expandQuery((yyvsp[0].bond)->getQuery()->copy(),Queries::COMPOSITE_OR,true);
   delete (yyvsp[0].bond);
+  (yyval.bond) = (yyvsp[-2].bond);
 }
-#line 2398 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 92: /* bond_expr: bond_expr SEMI_TOKEN bond_expr  */
-#line 697 "smarts.yy"
+  case 99: /* bond_expr: bond_expr SEMI_TOKEN bond_expr  */
                                  {
   (yyvsp[-2].bond)->expandQuery((yyvsp[0].bond)->getQuery()->copy(),Queries::COMPOSITE_AND,true);
   delete (yyvsp[0].bond);
+  (yyval.bond) = (yyvsp[-2].bond);
 }
-#line 2407 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 95: /* bond_query: bond_query bondd  */
-#line 705 "smarts.yy"
+  case 102: /* bond_query: bond_query bondd  */
                    {
   (yyvsp[-1].bond)->expandQuery((yyvsp[0].bond)->getQuery()->copy(),Queries::COMPOSITE_AND,true);
   delete (yyvsp[0].bond);
+  (yyval.bond) = (yyvsp[-1].bond);
 }
-#line 2416 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 97: /* bondd: MINUS_TOKEN  */
-#line 713 "smarts.yy"
+  case 104: /* bondd: MINUS_TOKEN  */
               {
   QueryBond *newB= new QueryBond();
   newB->setBondType(Bond::SINGLE);
   newB->setQuery(makeBondOrderEqualsQuery(Bond::SINGLE));
   (yyval.bond) = newB;
 }
-#line 2427 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 98: /* bondd: HASH_TOKEN  */
-#line 719 "smarts.yy"
+  case 105: /* bondd: HASH_TOKEN  */
              {
   QueryBond *newB= new QueryBond();
   newB->setBondType(Bond::TRIPLE);
   newB->setQuery(makeBondOrderEqualsQuery(Bond::TRIPLE));
   (yyval.bond) = newB;
 }
-#line 2438 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 99: /* bondd: COLON_TOKEN  */
-#line 725 "smarts.yy"
+  case 106: /* bondd: COLON_TOKEN  */
               {
   QueryBond *newB= new QueryBond();
   newB->setBondType(Bond::AROMATIC);
   newB->setQuery(makeBondOrderEqualsQuery(Bond::AROMATIC));
   (yyval.bond) = newB;
 }
-#line 2449 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 100: /* bondd: AT_TOKEN  */
-#line 731 "smarts.yy"
+  case 107: /* bondd: AT_TOKEN  */
            {
   QueryBond *newB= new QueryBond();
   newB->setQuery(makeBondIsInRingQuery());
   (yyval.bond) = newB;
 }
-#line 2459 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 101: /* bondd: NOT_TOKEN bondd  */
-#line 736 "smarts.yy"
+  case 108: /* bondd: AT_TOKEN RANGE_OPEN_TOKEN number RANGE_CLOSE_TOKEN  */
+                                                     {
+  QueryBond *newB = new QueryBond();
+  newB->setQuery(makeBondInNRingsQuery((yyvsp[-1].ival)));
+  (yyval.bond) = newB;
+}
+    break;
+
+  case 109: /* bondd: AT_TOKEN RANGE_OPEN_TOKEN MINUS_TOKEN number RANGE_CLOSE_TOKEN  */
+                                                                 {
+  QueryBond *newB = new QueryBond();
+  newB->setQuery(makeBondSimpleQuery<BOND_GREATEREQUAL_QUERY>(
+      (yyvsp[-1].ival), queryIsBondInNRings, "greater_BondInNRings"));
+  (yyval.bond) = newB;
+}
+    break;
+
+  case 110: /* bondd: AT_TOKEN RANGE_OPEN_TOKEN number MINUS_TOKEN RANGE_CLOSE_TOKEN  */
+                                                                 {
+  QueryBond *newB = new QueryBond();
+  newB->setQuery(makeBondSimpleQuery<BOND_LESSEQUAL_QUERY>(
+      (yyvsp[-2].ival), queryIsBondInNRings, "less_BondInNRings"));
+  (yyval.bond) = newB;
+}
+    break;
+
+  case 111: /* bondd: AT_TOKEN RANGE_OPEN_TOKEN number MINUS_TOKEN number RANGE_CLOSE_TOKEN  */
+                                                                        {
+  QueryBond *newB = new QueryBond();
+  newB->setQuery(makeBondRangeQuery((yyvsp[-3].ival), (yyvsp[-1].ival), false, false,
+      queryIsBondInNRings, "range_BondInNRings"));
+  (yyval.bond) = newB;
+}
+    break;
+
+  case 112: /* bondd: NOT_TOKEN bondd  */
                   {
   (yyvsp[0].bond)->getQuery()->setNegation(!((yyvsp[0].bond)->getQuery()->getNegation()));
   (yyval.bond) = (yyvsp[0].bond);
 }
-#line 2468 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 102: /* charge_spec: PLUS_TOKEN PLUS_TOKEN  */
-#line 743 "smarts.yy"
+  case 113: /* charge_spec: PLUS_TOKEN PLUS_TOKEN  */
                                    { (yyval.ival)=2; }
-#line 2474 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 103: /* charge_spec: PLUS_TOKEN number  */
-#line 744 "smarts.yy"
+  case 114: /* charge_spec: PLUS_TOKEN number  */
                     { (yyval.ival)=(yyvsp[0].ival); }
-#line 2480 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 104: /* charge_spec: PLUS_TOKEN  */
-#line 745 "smarts.yy"
+  case 115: /* charge_spec: PLUS_TOKEN  */
              { (yyval.ival)=1; }
-#line 2486 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 105: /* charge_spec: MINUS_TOKEN MINUS_TOKEN  */
-#line 746 "smarts.yy"
+  case 116: /* charge_spec: MINUS_TOKEN MINUS_TOKEN  */
                           { (yyval.ival)=-2; }
-#line 2492 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 106: /* charge_spec: MINUS_TOKEN number  */
-#line 747 "smarts.yy"
+  case 117: /* charge_spec: MINUS_TOKEN number  */
                      { (yyval.ival)=-(yyvsp[0].ival); }
-#line 2498 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 107: /* charge_spec: MINUS_TOKEN  */
-#line 748 "smarts.yy"
+  case 118: /* charge_spec: MINUS_TOKEN  */
               { (yyval.ival)=-1; }
-#line 2504 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 109: /* ring_number: PERCENT_TOKEN NONZERO_DIGIT_TOKEN digit  */
-#line 753 "smarts.yy"
+  case 120: /* ring_number: PERCENT_TOKEN NONZERO_DIGIT_TOKEN digit  */
                                           { (yyval.ival) = (yyvsp[-1].ival)*10+(yyvsp[0].ival); }
-#line 2510 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 110: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit GROUP_CLOSE_TOKEN  */
-#line 754 "smarts.yy"
+  case 121: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit GROUP_CLOSE_TOKEN  */
                                                          { (yyval.ival) = (yyvsp[-1].ival); }
-#line 2516 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 111: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit digit GROUP_CLOSE_TOKEN  */
-#line 755 "smarts.yy"
+  case 122: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit digit GROUP_CLOSE_TOKEN  */
                                                                { (yyval.ival) = (yyvsp[-2].ival)*10+(yyvsp[-1].ival); }
-#line 2522 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 112: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit digit digit GROUP_CLOSE_TOKEN  */
-#line 756 "smarts.yy"
+  case 123: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit digit digit GROUP_CLOSE_TOKEN  */
                                                                      { (yyval.ival) = (yyvsp[-3].ival)*100+(yyvsp[-2].ival)*10+(yyvsp[-1].ival); }
-#line 2528 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 113: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit digit digit digit GROUP_CLOSE_TOKEN  */
-#line 757 "smarts.yy"
+  case 124: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit digit digit digit GROUP_CLOSE_TOKEN  */
                                                                            { (yyval.ival) = (yyvsp[-4].ival)*1000+(yyvsp[-3].ival)*100+(yyvsp[-2].ival)*10+(yyvsp[-1].ival); }
-#line 2534 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 114: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit digit digit digit digit GROUP_CLOSE_TOKEN  */
-#line 758 "smarts.yy"
+  case 125: /* ring_number: PERCENT_TOKEN GROUP_OPEN_TOKEN digit digit digit digit digit GROUP_CLOSE_TOKEN  */
                                                                                  { (yyval.ival) = (yyvsp[-5].ival)*10000+(yyvsp[-4].ival)*1000+(yyvsp[-3].ival)*100+(yyvsp[-2].ival)*10+(yyvsp[-1].ival); }
-#line 2540 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
     break;
 
-  case 118: /* nonzero_number: nonzero_number digit  */
-#line 769 "smarts.yy"
-                       { 
-    if((yyvsp[-1].ival) >= std::numeric_limits<std::int32_t>::max()/10 || 
+  case 129: /* nonzero_number: nonzero_number digit  */
+                       {
+    if((yyvsp[-1].ival) >= std::numeric_limits<std::int32_t>::max()/10 ||
      (yyvsp[-1].ival)*10 >= std::numeric_limits<std::int32_t>::max()-(yyvsp[0].ival) ){
-     yysmarts_error(input,molList,lastAtom,lastBond,numAtomsParsed,numBondsParsed,branchPoints,scanner,start_token,"number too large");
+     yysmarts_error(input,molList,lastAtom,lastBond,numAtomsParsed,numBondsParsed,branchPoints,scanner,start_token, current_token_position, "number too large");
      YYABORT;
   }
   (yyval.ival) = (yyvsp[-1].ival)*10 + (yyvsp[0].ival); }
-#line 2552 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
+    break;
+
+  case 132: /* branch_open_token: GROUP_OPEN_TOKEN  */
+                                    { (yyval.ival) = current_token_position; }
     break;
 
 
-#line 2556 "/scratch/RDKit_git/Code/GraphMol/SmilesParse/smarts.tab.cpp"
 
       default: break;
     }
@@ -2600,7 +2581,7 @@ yyerrlab:
   if (!yyerrstatus)
     {
       ++yynerrs;
-      yyerror (input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, YY_("syntax error"));
+      yyerror (input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position, YY_("syntax error"));
     }
 
   if (yyerrstatus == 3)
@@ -2617,7 +2598,7 @@ yyerrlab:
       else
         {
           yydestruct ("Error: discarding",
-                      yytoken, &yylval, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token);
+                      yytoken, &yylval, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position);
           yychar = YYEMPTY;
         }
     }
@@ -2673,7 +2654,7 @@ yyerrlab1:
 
 
       yydestruct ("Error: popping",
-                  YY_ACCESSING_SYMBOL (yystate), yyvsp, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token);
+                  YY_ACCESSING_SYMBOL (yystate), yyvsp, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position);
       YYPOPSTACK (1);
       yystate = *yyssp;
       YY_STACK_PRINT (yyss, yyssp);
@@ -2711,7 +2692,7 @@ yyabortlab:
 | yyexhaustedlab -- YYNOMEM (memory exhaustion) comes here.  |
 `-----------------------------------------------------------*/
 yyexhaustedlab:
-  yyerror (input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, YY_("memory exhausted"));
+  yyerror (input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position, YY_("memory exhausted"));
   yyresult = 2;
   goto yyreturnlab;
 
@@ -2726,7 +2707,7 @@ yyreturnlab:
          user semantic actions for why this is necessary.  */
       yytoken = YYTRANSLATE (yychar);
       yydestruct ("Cleanup: discarding lookahead",
-                  yytoken, &yylval, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token);
+                  yytoken, &yylval, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position);
     }
   /* Do not reclaim the symbols of the rule whose action triggered
      this YYABORT or YYACCEPT.  */
@@ -2735,7 +2716,7 @@ yyreturnlab:
   while (yyssp != yyss)
     {
       yydestruct ("Cleanup: popping",
-                  YY_ACCESSING_SYMBOL (+*yyssp), yyvsp, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token);
+                  YY_ACCESSING_SYMBOL (+*yyssp), yyvsp, input, molList, lastAtom, lastBond, numAtomsParsed, numBondsParsed, branchPoints, scanner, start_token, current_token_position);
       YYPOPSTACK (1);
     }
 #ifndef yyoverflow
@@ -2746,5 +2727,4 @@ yyreturnlab:
   return yyresult;
 }
 
-#line 782 "smarts.yy"
 

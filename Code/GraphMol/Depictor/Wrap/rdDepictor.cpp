@@ -1,4 +1,3 @@
-// $Id$
 //
 //  Copyright (C) 2003-2010 Rational Discovery LLC
 //
@@ -36,12 +35,12 @@ unsigned int Compute2DCoords(RDKit::ROMol &mol, bool canonOrient,
                              unsigned int nSamples = 100, int sampleSeed = 100,
                              bool permuteDeg4Nodes = false,
                              double bondLength = -1.0, bool forceRDKit = false,
-                             bool useRingTemplates = false) {
+                             bool useRingTemplates = false,
+                             bool usePathAngleExpansion = true) {
   RDGeom::INT_POINT2D_MAP cMap;
   cMap.clear();
   python::list ks = coordMap.keys();
-  for (unsigned int i = 0;
-       i < python::extract<unsigned int>(ks.attr("__len__")()); i++) {
+  for (unsigned int i = 0; i < python::len(ks); ++i) {
     unsigned int id = python::extract<unsigned int>(ks[i]);
     if (id >= mol.getNumAtoms()) {
       throw_value_error("atom index out of range");
@@ -52,10 +51,21 @@ unsigned int Compute2DCoords(RDKit::ROMol &mol, bool canonOrient,
   if (bondLength > 0) {
     RDDepict::BOND_LEN = bondLength;
   }
+
+  Compute2DCoordParameters params{
+      .coordMap = cMap.empty() ? nullptr : &cMap,
+      .canonOrient = canonOrient,
+      .clearConfs = clearConfs,
+      .nFlipsPerSample = nFlipsPerSample,
+      .nSamples = nSamples,
+      .sampleSeed = sampleSeed,
+      .permuteDeg4Nodes = permuteDeg4Nodes,
+      .forceRDKit = forceRDKit,
+      .useRingTemplates = useRingTemplates,
+      .usePathAngleExpansion = usePathAngleExpansion};
+
   unsigned int res;
-  res = RDDepict::compute2DCoords(
-      mol, &cMap, canonOrient, clearConfs, nFlipsPerSample, nSamples,
-      sampleSeed, permuteDeg4Nodes, forceRDKit, useRingTemplates);
+  res = RDDepict::compute2DCoords(mol, params);
   if (bondLength > 0) {
     RDDepict::BOND_LEN = oBondLen;
   }
@@ -325,7 +335,11 @@ BOOST_PYTHON_MODULE(rdDepictor) {
           "rigid-body aligned to the reference (if alignOnly is True), "
           "or used to determine whether existing molblock wedging information "
           "can be preserved following the constrained depiction (if "
-          "adjustMolBlockWedging is True");
+          "adjustMolBlockWedging is True")
+      .def_readwrite(
+          "useRingTemplates", &ConstrainedDepictionParams::useRingTemplates,
+          "use templates to generate coordinates of complex ring systems")
+      .def("__setattr__", &safeSetattr);
 
   std::string docString;
   docString =
@@ -349,7 +363,9 @@ BOOST_PYTHON_MODULE(rdDepictor) {
      forceRDKit - use RDKit to generate coordinates even if \n\
                   preferCoordGen is set to true\n\
      useRingTemplates - use templates to generate coordinates of complex\n\
-                  ring systems\n\n\
+                  ring systems\n\
+     usePathAngleExpansion - use path-angle expansion to resolve atom clashes\n\
+                  and bond crossings\n\n\
   RETURNS: \n\n\
      ID of the conformation added to the molecule\n";
   python::def(
@@ -360,7 +376,8 @@ BOOST_PYTHON_MODULE(rdDepictor) {
        python::arg("nFlipsPerSample") = 0, python::arg("nSample") = 0,
        python::arg("sampleSeed") = 0, python::arg("permuteDeg4Nodes") = false,
        python::arg("bondLength") = -1.0, python::arg("forceRDKit") = false,
-       python::arg("useRingTemplates") = false),
+       python::arg("useRingTemplates") = false,
+       python::arg("usePathAngleExpansion") = true),
       docString.c_str());
 
   docString =

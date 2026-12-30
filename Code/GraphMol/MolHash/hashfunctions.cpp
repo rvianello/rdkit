@@ -299,9 +299,12 @@ void NormalizeHCount(Atom *aptr) {
 
 namespace {
 std::string convertToSmilesWithCXFlags(
-    const RWMol &mol, bool doingCXSmiles,
+    const RWMol &mol, bool doingCXSmiles, unsigned cxFlagsToSkip,
     SmilesWriteParams ps = SmilesWriteParams()) {
-  return SmilesWrite::detail::MolToSmiles(mol, ps, doingCXSmiles);
+  bool skipStereoGroups =
+      cxFlagsToSkip & SmilesWrite::CXSmilesFields::CX_ENHANCEDSTEREO;
+  return SmilesWrite::detail::MolToSmiles(mol, ps, doingCXSmiles,
+                                          !skipStereoGroups);
 }
 }  // namespace
 
@@ -335,7 +338,7 @@ std::string AnonymousGraph(RWMol *mol, bool elem, bool useCXSmiles,
   bool force = true;
   MolOps::assignStereochemistry(*mol, cleanIt, force);
 
-  result = convertToSmilesWithCXFlags(*mol, useCXSmiles);
+  result = convertToSmilesWithCXFlags(*mol, useCXSmiles, cxFlagsToSkip);
 
   if (useCXSmiles) {
     addCXExtensions(mol, result, cxFlagsToSkip | SmilesWrite::CX_RADICALS);
@@ -369,7 +372,7 @@ std::string MesomerHash(RWMol *mol, bool netq, bool useCXSmiles,
   bool force = true;
   MolOps::assignStereochemistry(*mol, cleanIt, force);
 
-  result = convertToSmilesWithCXFlags(*mol, useCXSmiles);
+  result = convertToSmilesWithCXFlags(*mol, useCXSmiles, cxFlagsToSkip);
   if (netq) {
     sprintf(buffer, "_%d", charge);
     result += buffer;
@@ -381,17 +384,29 @@ std::string MesomerHash(RWMol *mol, bool netq, bool useCXSmiles,
 }
 
 namespace details {
-
+constexpr std::uint64_t atomFlagProperty =
+    1;  //*< atom has the exclude property
 constexpr std::uint64_t bondFlagCarboxyl =
     1;  //*< bond involved in in carboxyl, amide, etc.
+constexpr std::uint64_t bondFlagProperty =
+    2;  //*< bond has the exclude property
 std::vector<std::uint64_t> getBondFlags(const ROMol &mol) {
   // FIX: oversimplified, but should work for now
   static std::vector<std::string> patterns{
-      "[C;!$(C-C(=[NH])-[NH2])]-[C;!$(C(-C)(=[NH])-[NH2])](=[O,N,S])-[O,N,S]",  //< one side of the "amide", with an ugly exclusion for amidine
-      "[C;!$(C=[O,N,S])]-[O,N,S]-C=[O,N,S]",  //< the other side
+      "[C;!$(C-C(=[NH])-[NH2])]-[C;!$(C(-C)(=[NH])-[NH2])](=[O,N,S])-[O,N,S]",
+      //< one side of the "amide", with an ugly exclusion for amidine
+      "[A;!$(C=[O,N,S])]-[O,N,S]-C=[O,N,S]",  //< the other side
       "[OH0,SH0]-C=[O,N,S]",                  //< "esters" and "carboxyls"
+      "C-[N;$([N+]=C(N)(N)),$(N-C(N)=N)]",    //< quanidine like
       "[C]-[c](:[o,n,s]):[o,n,s]",  //< a limited version of handling this for
                                     // aromatic systems
+      "*[SD4](=*)=*",               // sulfates, sulfonyls, etc.
+      "*=[SD4;$(S(=*)=*)](*)*",     // the other side
+      "*-[H0]=,#[C,N]=,#*",         // isocyanates, azides, et al
+      "*[#7+]-[O-]",                // nitro groups and aromatic n-oxides
+      "[O,S;H]-P=O",                // phosphoric acid, etc.
+      "[#6]-P=O",                   // phosphoric acid, etc.
+      "[#6]-N=[SD4]=*"              // don't know what this one is called
   };
   static std::vector<std::unique_ptr<RDKit::RWMol>> queries;
   if (queries.empty()) {
@@ -400,7 +415,14 @@ std::vector<std::uint64_t> getBondFlags(const ROMol &mol) {
     }
   }
 
-  std::vector<std::uint64_t> bondFlags(mol.getNumBonds(), 0);
+  std::vector<std::uint64_t> bondFlags;
+  bondFlags.reserve(mol.getNumBonds());
+  std::ranges::transform(
+      mol.bonds(), std::back_inserter(bondFlags), [](const auto &bnd) {
+        return bnd->hasProp(MolHash::excludeFromTautomerismProp)
+                   ? details::bondFlagProperty
+                   : 0;
+      });
   for (const auto &qry : queries) {
     auto matches = SubstructMatch(mol, *qry);
     for (const auto &match : matches) {
@@ -449,12 +471,13 @@ bool isPossibleTautomericBond(const Bond *bptr,
          isCandidateAtom(bptr->getEndAtom(), atomFlags);
 }
 
-// a bond is a possible starting bond if it involves a candidate hetereoatom
+// a bond is a possible starting bond if it involves a candidate heteroatom
 // (definition above) and an unsaturated atom
 bool isPossibleStartingBond(const Bond *bptr,
                             const std::vector<std::uint64_t> &atomFlags,
                             const std::vector<std::uint64_t> &bondFlags) {
-  if (bondFlags[bptr->getIdx()]) {
+  if (bondFlags[bptr->getIdx()] || atomFlags[bptr->getBeginAtom()->getIdx()] ||
+      atomFlags[bptr->getEndAtom()->getIdx()]) {
     return false;
   }
   auto heteroBeg = isHeteroAtom(bptr->getBeginAtom()) &&
@@ -490,6 +513,28 @@ bool hasStartBond(const Atom *aptr, const boost::dynamic_bitset<> &startBonds) {
   return false;
 }
 
+// Don't extend to a stereocenter via single non-conjugated bonds,
+// unless the source atom has a non-aromatic unsaturated bond
+// (indicating the stereocenter could become sp2 in a tautomer).
+// Aromatic atoms shouldn't pull in substituent stereocenters.
+bool shouldSkipChiralNeighbor(const Atom *sourceAtom, const Atom *targetAtom,
+                              const Bond *connectingBond) {
+  if (targetAtom->getHybridization() != Atom::SP3 ||
+      targetAtom->getTotalNumHs() != 1) {
+    return false;
+  }
+  if (isUnsaturatedBond(connectingBond) || connectingBond->getIsConjugated()) {
+    return false;
+  }
+  // Check if source has a non-aromatic unsaturated bond
+  for (const auto &srcBnd : sourceAtom->getOwningMol().atomBonds(sourceAtom)) {
+    if (!srcBnd->getIsAromatic() && isUnsaturatedBond(srcBnd)) {
+      return false;  // Source could participate in tautomerism
+    }
+  }
+  return true;  // Skip this chiral neighbor
+}
+
 // skip the neighbor bond if otherAtom isn't a candidate and doesn't have a
 // start bond OR if the bond is neither unsaturated nor conjugated and atom
 // doesn't have a start bond
@@ -498,24 +543,111 @@ bool skipNeighborBond(const Atom *atom, const Atom *otherAtom,
                       const boost::dynamic_bitset<> &startBonds,
                       const std::vector<std::uint64_t> &atomFlags,
                       const std::vector<std::uint64_t> &bondFlags) {
-  return (bondFlags[nbrBond->getIdx()] ||
-          ((!isCandidateAtom(otherAtom, atomFlags) &&
-            !hasStartBond(otherAtom, startBonds)) ||
-           (!isUnsaturatedBond(nbrBond) && !nbrBond->getIsConjugated() &&
-            !hasStartBond(atom, startBonds))));
+  if (bondFlags[nbrBond->getIdx()] || atomFlags[otherAtom->getIdx()] ||
+      atomFlags[atom->getIdx()]) {
+    return true;
+  }
+
+  // Special case: prevent extending from an aromatic carbon (with no H)
+  // to an exocyclic C=C system. This handles cases like stilbene-pyridyl
+  // (c1ccccc1/C=C/c1ncccc1) where the aromatic C has no mobile H but the
+  // algorithm would otherwise extend to the exocyclic C=C and destroy E/Z.
+  // Check BOTH directions: either the aromatic atom extending to vinyl,
+  // or the vinyl atom being connected from aromatic.
+  if (!nbrBond->getIsAromatic()) {
+    const Atom *aromaticAtom = nullptr;
+    const Atom *nonAromaticAtom = nullptr;
+
+    if (atom->getIsAromatic() && !otherAtom->getIsAromatic()) {
+      aromaticAtom = atom;
+      nonAromaticAtom = otherAtom;
+    } else if (!atom->getIsAromatic() && otherAtom->getIsAromatic()) {
+      aromaticAtom = otherAtom;
+      nonAromaticAtom = atom;
+    }
+
+    // If we have an aromatic->non-aromatic transition
+    if (aromaticAtom && nonAromaticAtom) {
+      // Aromatic atom must have no H and be carbon
+      if (aromaticAtom->getTotalNumHs() == 0 &&
+          aromaticAtom->getAtomicNum() == 6 &&
+          nonAromaticAtom->getAtomicNum() == 6) {
+        // Check if nonAromaticAtom is part of a C=C system
+        for (const auto &bnd :
+             atom->getOwningMol().atomBonds(nonAromaticAtom)) {
+          if (bnd->getBondType() == Bond::BondType::DOUBLE &&
+              !bnd->getIsAromatic()) {
+            auto otherEnd = bnd->getOtherAtom(nonAromaticAtom);
+            if (otherEnd->getAtomicNum() == 6) {
+              // This is a C=C double bond - skip extending
+              return true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return ((!isCandidateAtom(otherAtom, atomFlags) &&
+           !hasStartBond(otherAtom, startBonds)) ||
+          (!isUnsaturatedBond(nbrBond) && !nbrBond->getIsConjugated() &&
+           !hasStartBond(atom, startBonds)));
 }
+
+// counts the number of neighboring atoms that have conjugated bonds.
+unsigned int getNumConjugatedNeighbors(
+    const Atom *atom, const boost::dynamic_bitset<> &startBonds) {
+  unsigned int res = 0;
+  for (auto nbr : atom->getOwningMol().atomNeighbors(atom)) {
+    for (auto nbrBond : atom->getOwningMol().atomBonds(nbr)) {
+      if (nbrBond->getIsConjugated() || startBonds[nbrBond->getIdx()]) {
+        ++res;
+        break;
+      }
+    }
+  }
+  return res;
+}
+// special case to prevent "overreach" with things like enamines.
+// the logic here prevents the first bond in CNC=C from being
+// included in the tautomeric system. So we get: [CH3]-[N]:[C]:[C]
+// instead of [C]:[N]:[C]:[C]
+// returns true if the bond is a candidate for overreach.
+// The arguments are, with atom indices corresponding to the example above:
+//   atom: atom 1
+//   oatom: atom 0
+//   bond: bond between atom 1 and atom 2
+//   nbrBond: bond between atom 1 and atom 0
+bool checkForOverreach(
+    const Atom *atom, const Atom *oatom, const Bond *bond, const Bond *nbrBond,
+    const boost::dynamic_bitset<> &startBonds,
+    const std::vector<unsigned int> &numConjugatedNeighbors) {
+  return (startBonds[bond->getIdx()] || hasStartBond(atom, startBonds)) &&
+         !startBonds[nbrBond->getIdx()] && isHeteroAtom(atom) &&
+         !isUnsaturatedBond(nbrBond) &&
+         numConjugatedNeighbors[oatom->getIdx()] < 2;
+}
+
 }  // namespace
 
 std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
                            unsigned cxFlagsToSkip = 0) {
   PRECONDITION(mol, "bad molecule");
+  if (!mol->getRingInfo()->isFindFastOrBetter()) {
+    MolOps::fastFindRings(*mol);
+  }
   std::string result;
   unsigned int hcount = 0;
   int charge = 0;
 
-  // we aren't current doing anything with atomFlags, but we have added them in
-  // analogy to the bondFlags as a kind of future proofing.
-  std::vector<std::uint64_t> atomFlags(mol->getNumAtoms(), 0);
+  std::vector<std::uint64_t> atomFlags;
+  atomFlags.reserve(mol->getNumAtoms());
+  std::ranges::transform(mol->atoms(), std::back_inserter(atomFlags),
+                         [](const auto &atom) {
+                           return atom->hasProp(excludeFromTautomerismProp)
+                                      ? details::atomFlagProperty
+                                      : 0;
+                         });
   auto bondFlags = details::getBondFlags(*mol);
 
   boost::dynamic_bitset<> bondsToModify(mol->getNumBonds());
@@ -523,9 +655,15 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
 
   boost::dynamic_bitset<> startBonds(mol->getNumBonds());
   for (const auto bnd : mol->bonds()) {
-    startBonds.set(bnd->getIdx(),
-                   isPossibleStartingBond(bnd, atomFlags, bondFlags));
+    auto isStartBond = isPossibleStartingBond(bnd, atomFlags, bondFlags);
+    startBonds.set(bnd->getIdx(), isStartBond);
   }
+  std::vector<unsigned int> numConjugatedNeighbors(mol->getNumAtoms(), 0);
+  for (const auto atm : mol->atoms()) {
+    numConjugatedNeighbors[atm->getIdx()] =
+        getNumConjugatedNeighbors(atm, startBonds);
+  }
+
 #ifdef VERBOSE_HASH
   std::cerr << " START BONDS: " << startBonds << std::endl;
 #endif
@@ -536,7 +674,11 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
         !startBonds[bptr->getIdx()]) {
       continue;
     }
+#ifdef VERBOSE_HASH
+    std::cerr << "START BOND: " << bptr->getIdx() << std::endl;
+#endif
     boost::dynamic_bitset<> conjSystem(mol->getNumBonds());
+    boost::dynamic_bitset<> conjAtoms(mol->getNumAtoms());
     boost::dynamic_bitset<> atomsInSystem(mol->getNumAtoms());
     unsigned int numDonorCs = 0;
     unsigned int activeHeteroHs = 0;
@@ -557,31 +699,27 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
         }
         auto oatom = nbrBond->getOtherAtom(atm);
 
-        // if the bond is unsaturated or to an atom with free Hs, include it:
-        // if (isUnsaturatedBond(nbrBond) || oatom->getTotalNumHs()) {
-
 #ifdef VERBOSE_HASH
         std::cerr << "  check neighbor1 " << nbrBond->getIdx() << " from "
                   << atm->getIdx() << "-" << oatom->getIdx() << std::endl;
         std::cerr << "    " << bondsConsidered[nbrBond->getIdx()] << " icao "
-                  << isCandidateAtom(oatom) << " hsbo "
-                  << hasStartBond(oatom, startBonds) << " atomunsato "
-                  << queryAtomUnsaturated(oatom) << " atomunsat "
-                  << queryAtomUnsaturated(atm) << " bondunsat "
+                  << isCandidateAtom(oatom, atomFlags) << " hsbo "
+                  << hasStartBond(oatom, startBonds) << " unsat "
                   << isUnsaturatedBond(nbrBond) << " icaa "
-                  << isCandidateAtom(atm) << " hsba "
-                  << hasStartBond(atm, startBonds) << std::endl;
+                  << isCandidateAtom(atm, atomFlags) << " hsba "
+                  << hasStartBond(atm, startBonds)
+                  << " ncno: " << numConjugatedNeighbors[oatom->getIdx()]
+                  << std::endl;
 #endif
-        // special case to prevent "overreach" with things like enamines.
-        // the logic here prevents the first bond in CNC=C from being included
-        // in the tautomeric system. So we get: [CH3]-[N]:[C] instead of
-        // [C]:[N]:[C]
-        if (startBonds[bptr->getIdx()] && isHeteroAtom(atm) &&
-            !isUnsaturatedBond(nbrBond)) {
+        if (checkForOverreach(atm, oatom, bptr, nbrBond, startBonds,
+                              numConjugatedNeighbors)) {
+          continue;
+        }
+        if (shouldSkipChiralNeighbor(atm, oatom, nbrBond)) {
           continue;
         }
 
-        // if both bonds are not eligible, then we can skip this neighbor
+        // if the bond is not eligible, then we can skip this neighbor
         if (skipNeighborBond(atm, oatom, nbrBond, startBonds, atomFlags,
                              bondFlags) &&
             skipNeighborBond(oatom, atm, nbrBond, startBonds, atomFlags,
@@ -589,18 +727,21 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
           continue;
         }
 
+        if (std::find(bq.begin(), bq.end(), nbrBond) == bq.end()) {
 #ifdef VERBOSE_HASH
-        std::cerr << "    push " << nbrBond->getIdx() << " "
-                  << nbrBond->getBeginAtomIdx() << "-"
-                  << nbrBond->getEndAtomIdx() << std::endl;
-        std::cerr << " #### SET1 " << bptr->getIdx() << std::endl;
+          std::cerr << "    push " << nbrBond->getIdx() << " "
+                    << nbrBond->getBeginAtomIdx() << "-"
+                    << nbrBond->getEndAtomIdx() << std::endl;
+          std::cerr << " #### SET1 " << bptr->getIdx() << std::endl;
 #endif
-        bq.push_back(nbrBond);
+          bq.push_back(nbrBond);
+        }
 
         // now we know that we should consider this bond
-
         bondsConsidered.set(bptr->getIdx());
         conjSystem.set(bptr->getIdx());
+        conjAtoms.set(bptr->getBeginAtomIdx());
+        conjAtoms.set(bptr->getEndAtomIdx());
       }
     }
 
@@ -618,6 +759,9 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
 #endif
       bondsConsidered.set(bnd->getIdx());
       conjSystem.set(bnd->getIdx());
+      conjAtoms.set(bnd->getBeginAtomIdx());
+      conjAtoms.set(bnd->getEndAtomIdx());
+
       for (const auto atm :
            std::vector<const Atom *>{bnd->getBeginAtom(), bnd->getEndAtom()}) {
         if (atomsInSystem[atm->getIdx()]) {
@@ -633,7 +777,8 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
           atomsInSystem.set(atm->getIdx());
         }
         for (auto nbrBnd : mol->atomBonds(atm)) {
-          if (nbrBnd == bnd) {
+          if (bondsConsidered[nbrBnd->getIdx()] ||
+              std::find(bq.begin(), bq.end(), nbrBnd) != bq.end()) {
             continue;
           }
           auto oatom = nbrBnd->getOtherAtom(atm);
@@ -642,23 +787,25 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
           std::cerr << "  check neighbor " << nbrBnd->getIdx() << " from "
                     << atm->getIdx() << "-" << oatom->getIdx() << std::endl;
           std::cerr << "    " << bondsConsidered[nbrBnd->getIdx()] << " icao "
-                    << isCandidateAtom(oatom) << " hsbo "
+                    << isCandidateAtom(oatom, atomFlags) << " hsbo "
                     << hasStartBond(oatom, startBonds) << " unsat "
                     << isUnsaturatedBond(nbrBnd) << " icaa "
-                    << isCandidateAtom(atm) << " hsba "
-                    << hasStartBond(atm, startBonds) << std::endl;
+                    << isCandidateAtom(atm, atomFlags) << " hsba "
+                    << hasStartBond(atm, startBonds)
+                    << " ncno: " << numConjugatedNeighbors[oatom->getIdx()]
+                    << std::endl;
 #endif
-          if (bondsConsidered[nbrBnd->getIdx()] ||
-              (skipNeighborBond(atm, oatom, nbrBnd, startBonds, atomFlags,
+          if (checkForOverreach(atm, oatom, bnd, nbrBnd, startBonds,
+                                numConjugatedNeighbors)) {
+            continue;
+          }
+          if (shouldSkipChiralNeighbor(atm, oatom, nbrBnd)) {
+            continue;
+          }
+          if ((skipNeighborBond(atm, oatom, nbrBnd, startBonds, atomFlags,
                                 bondFlags) &&
                skipNeighborBond(oatom, atm, nbrBnd, startBonds, atomFlags,
                                 bondFlags))) {
-            // we won't add this bond for further traversal, but if both atoms
-            // are already in this system, then we should add the bond to the
-            // system
-            if (atomsInSystem[oatom->getIdx()]) {
-              conjSystem.set(nbrBnd->getIdx());
-            }
             continue;
           }
           bq.push_back(nbrBnd);
@@ -674,12 +821,114 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
       std::cerr << "CONJ: " << conjSystem << " hetero " << activeHeteroHs
                 << " donor " << std::endl;
 #endif
-      bondsToModify |= conjSystem;
+      // all bonds between conjugated atoms in the system are considered to be
+      // in the system. There are situations where the traverse doesn't find the
+      // closure bond, so we explicitly check:
+      for (auto i = 0U; i < conjAtoms.size(); i++) {
+        if (conjAtoms[i]) {
+          for (const auto bnd : mol->atomBonds(mol->getAtomWithIdx(i))) {
+            if (conjAtoms[bnd->getOtherAtomIdx(i)]) {
+#ifdef VERBOSE_HASH
+              if (!conjSystem[bnd->getIdx()]) {
+                std::cerr << "  BACKFILL BOND: " << bnd->getIdx() << std::endl;
+              }
+#endif
+              bondsToModify.set(bnd->getIdx());
+            }
+          }
+        }
+      }
     } else {
+      // undo all the bonds we marked as considered in this conjugated system
+      for (unsigned int i = 0; i < mol->getNumBonds(); ++i) {
+        if (conjSystem[i]) {
+          bondsConsidered.reset(i);
+        }
+      }
 #ifdef VERBOSE_HASH
       std::cerr << "REJECT CONJ: " << conjSystem << " hetero " << activeHeteroHs
                 << " donor " << std::endl;
 #endif
+    }
+  }
+
+  /*  Another situation we need to correct for is the following:
+
+   These two tautomers should be recognized as equivalent:
+
+      O8          O9
+      ||          |
+   C1-C2-C3-C4-N5=C6-C7
+
+      O8          O9
+      |           |
+   C1-C2=C3-C4-N5=C6-C7
+
+   In the first case neither the N5-C4 nor the C3-C4 bond is recognized as being
+   tautomeric since C4 does not have two conjugated neighbors, in the second
+   case the N5-C4 bond is recognized since C4 does have two conjugated
+   neighbors.
+
+
+   In order to fix this and other similar cases we need to check the neighboring
+   atoms of each start bond and check to see they are connected to other atoms
+   which are involved in bonds which are either in a tautomeric system already
+   (i.e. bondsToModify is set for them) or are start bonds.
+
+   So in the case of the first tautomer above, here we're going to check N5-C4,
+   and recognize that C4 has a neighbor (C3) with an adjacent tautomeric bond
+   (C3-C2). So we'll flag N5-C4 as being part of the tautomeric system.
+
+  */
+  for (const auto bptr : mol->bonds()) {
+    // If this is not a possible starting bond,
+    // then skip it
+    if (!startBonds[bptr->getIdx()]) {
+      continue;
+    }
+
+    for (const auto atm :
+         std::vector<const Atom *>{bptr->getBeginAtom(), bptr->getEndAtom()}) {
+      for (const auto nbrBond : mol->atomBonds(atm)) {
+        if (nbrBond == bptr || bondsToModify[nbrBond->getIdx()]) {
+          continue;
+        }
+        const auto oatom = nbrBond->getOtherAtom(atm);
+        if (!oatom->getTotalNumHs()) {
+          continue;
+        }
+        // don't extend to reach a potential stereocenter — doing so would
+        // incorrectly pull the stereocenter into the tautomeric system and
+        // destroy its chirality. Use structural criteria (SP3 + 1H) for
+        // chain atoms so behavior is consistent regardless of annotation.
+        // For ring atoms, only skip if chirality is actually annotated,
+        // since ring SP3+1H atoms often genuinely participate in ring
+        // tautomerism (e.g. purine NH, glutarimide).
+        if (oatom->getHybridization() == Atom::SP3 &&
+            oatom->getTotalNumHs() == 1 &&
+            (!queryIsAtomInRing(oatom) ||
+             oatom->getChiralTag() != Atom::CHI_UNSPECIFIED)) {
+          continue;
+        }
+        unsigned int numModifiedNeighbors = 0;
+        for (const auto nbr : mol->atomNeighbors(oatom)) {
+          if (nbr == atm) {
+            continue;
+          }
+          for (const auto nbnd : mol->atomBonds(nbr)) {
+            if (bondsToModify[nbnd->getIdx()] || startBonds[nbnd->getIdx()]) {
+              ++numModifiedNeighbors;
+              break;
+            }
+          }
+          if (numModifiedNeighbors) {
+            break;
+          }
+        }
+        if (numModifiedNeighbors) {
+          bondsToModify.set(nbrBond->getIdx());
+        }
+      }
     }
   }
 #ifdef VERBOSE_HASH
@@ -691,9 +940,23 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
       if (!bondsToModify[bptr->getIdx()]) {
         continue;
       }
-      bptr->setIsAromatic(false);
-      bptr->setBondType(Bond::AROMATIC);
-      bptr->setStereo(Bond::BondStereo::STEREONONE);
+      // Preserve E/Z stereo on exocyclic double bonds (one atom in ring, one
+      // not) to avoid merging distinct geometric isomers (e.g., E/Z
+      // hydrazones). For these bonds, keep them as DOUBLE bonds (not AROMATIC)
+      // so that E/Z stereo is preserved in the SMILES output.
+      bool isExocyclicWithStereo = false;
+      if (bptr->getStereo() != Bond::BondStereo::STEREONONE) {
+        bool beginInRing = queryIsAtomInRing(bptr->getBeginAtom());
+        bool endInRing = queryIsAtomInRing(bptr->getEndAtom());
+        isExocyclicWithStereo = (beginInRing != endInRing);
+      }
+      if (!isExocyclicWithStereo) {
+        bptr->setBondType(Bond::AROMATIC);
+        bptr->setIsAromatic(true);  // Must be consistent with bond type
+        bptr->setStereo(Bond::BondStereo::STEREONONE);
+      } else {
+        bptr->setIsAromatic(false);
+      }
       atomsToModify.set(bptr->getBeginAtomIdx());
       atomsToModify.set(bptr->getEndAtomIdx());
     }
@@ -725,14 +988,13 @@ std::string TautomerHashv2(RWMol *mol, bool proto, bool useCXSmiles,
   SmilesWriteParams ps;
   ps.allBondsExplicit = true;
   ps.allHsExplicit = true;
-  result = convertToSmilesWithCXFlags(*mol, useCXSmiles, ps);
-  char buffer[32];
+  result = convertToSmilesWithCXFlags(*mol, useCXSmiles, cxFlagsToSkip, ps);
   if (!proto) {
-    sprintf(buffer, "_%d_%d", hcount, charge);
+    result += "_" + std::to_string(hcount) + "_" + std::to_string(charge);
   } else {
-    sprintf(buffer, "_%d", hcount - charge);
+    const auto netHydrogens = static_cast<int>(hcount) - charge;
+    result += "_" + std::to_string(netHydrogens);
   }
-  result += buffer;
   if (useCXSmiles) {
     addCXExtensions(mol, result, cxFlagsToSkip | SmilesWrite::CX_RADICALS);
   }
@@ -775,7 +1037,7 @@ std::string TautomerHash(RWMol *mol, bool proto, bool useCXSmiles,
   bool cleanIt = true;
   bool force = true;
   MolOps::assignStereochemistry(*mol, cleanIt, force);
-  result = convertToSmilesWithCXFlags(*mol, useCXSmiles);
+  result = convertToSmilesWithCXFlags(*mol, useCXSmiles, cxFlagsToSkip);
   if (!proto) {
     sprintf(buffer, "_%d_%d", hcount, charge);
   } else {
@@ -814,11 +1076,10 @@ bool DepthFirstSearchForRing(Atom *root, Atom *nbor, unsigned int maxatomidx) {
   PRECONDITION(nbor, "bad atom pointer");
 
   unsigned int natoms = maxatomidx;
-  auto *visit = (unsigned char *)alloca(natoms);
-  memset(visit, 0, natoms);
+  std::vector<unsigned char> visit(natoms, 0);
 
   visit[root->getIdx()] = true;
-  return TraverseForRing(nbor, visit);
+  return TraverseForRing(nbor, visit.data());
 }
 
 bool IsInScaffold(Atom *atom, unsigned int maxatomidx) {
@@ -859,7 +1120,7 @@ std::string ExtendedMurckoScaffold(RWMol *mol, bool useCXSmiles,
   }
 
   unsigned int maxatomidx = mol->getNumAtoms();
-  auto *is_in_scaffold = (unsigned char *)alloca(maxatomidx);
+  std::vector<unsigned char> is_in_scaffold(maxatomidx);
   for (auto aptr : mol->atoms()) {
     is_in_scaffold[aptr->getIdx()] = IsInScaffold(aptr, maxatomidx);
   }
@@ -870,7 +1131,7 @@ std::string ExtendedMurckoScaffold(RWMol *mol, bool useCXSmiles,
     if (is_in_scaffold[aidx]) {
       continue;
     }
-    if (HasNbrInScaffold(aptr, is_in_scaffold)) {
+    if (HasNbrInScaffold(aptr, is_in_scaffold.data())) {
       aptr->setAtomicNum(0);
       aptr->setFormalCharge(0);
       aptr->setNoImplicit(true);
@@ -894,7 +1155,7 @@ std::string ExtendedMurckoScaffold(RWMol *mol, bool useCXSmiles,
   MolOps::assignStereochemistry(*mol, cleanIt, force);
 
   std::string result;
-  result = convertToSmilesWithCXFlags(*mol, useCXSmiles);
+  result = convertToSmilesWithCXFlags(*mol, useCXSmiles, cxFlagsToSkip);
   if (useCXSmiles) {
     addCXExtensions(mol, result, cxFlagsToSkip | SmilesWrite::CX_RADICALS);
   }
@@ -938,7 +1199,7 @@ std::string MurckoScaffoldHash(RWMol *mol, bool useCXSmiles,
   MolOps::assignStereochemistry(*mol, cleanIt, force);
 
   std::string result;
-  result = convertToSmilesWithCXFlags(*mol, useCXSmiles);
+  result = convertToSmilesWithCXFlags(*mol, useCXSmiles, cxFlagsToSkip);
   if (useCXSmiles) {
     addCXExtensions(mol, result, cxFlagsToSkip | SmilesWrite::CX_RADICALS);
   }
@@ -1075,7 +1336,7 @@ std::string RegioisomerHash(RWMol *mol, bool useCXSmiles,
   // we need a copy of the molecule so that we can loop over the bonds of
   // something while modifying something else
   RDKit::ROMol molcpy(*mol);
-  if (molcpy.getRingInfo()->isFindFastOrBetter()) {
+  if (!molcpy.getRingInfo()->isFindFastOrBetter()) {
     MolOps::fastFindRings(molcpy);
   }
   for (int i = molcpy.getNumBonds() - 1; i >= 0; --i) {
@@ -1118,7 +1379,7 @@ std::string RegioisomerHash(RWMol *mol, bool useCXSmiles,
   bool force = true;
   MolOps::assignStereochemistry(*mol, cleanIt, force);
 
-  auto result = convertToSmilesWithCXFlags(*mol, useCXSmiles);
+  auto result = convertToSmilesWithCXFlags(*mol, useCXSmiles, cxFlagsToSkip);
   if (useCXSmiles) {
     addCXExtensions(mol, result, cxFlagsToSkip);
   }
@@ -1261,7 +1522,7 @@ std::string MolHash(RWMol *mol, HashFunction func, bool useCXSmiles,
       result = AnonymousGraph(mol, true, useCXSmiles, cxFlagsToSkip);
       break;
     case HashFunction::CanonicalSmiles:
-      result = convertToSmilesWithCXFlags(*mol, useCXSmiles);
+      result = convertToSmilesWithCXFlags(*mol, useCXSmiles, cxFlagsToSkip);
       if (useCXSmiles) {
         addCXExtensions(mol, result, cxFlagsToSkip);
       }

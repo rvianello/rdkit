@@ -10,17 +10,11 @@
 //
 
 const assert = require('assert');
-const {
-    performance
-  } = require('perf_hooks');
-// the default path to RDKit_minimal.js can be overridden through
-// the RDKIT_MINIMAL_JS variable if needed
-const minimalLib = process.env.RDKIT_MINIMAL_JS || '../demo/RDKit_minimal.js';
-console.log('Loading ' + minimalLib);
-var initRDKitModule = require(minimalLib);
-var RDKitModule;
-const fs       = require('fs');
+const fs = require('fs');
 const readline = require('readline');
+var initRDKitModule = require('../build/dist/RDKit_minimal.js');
+
+var RDKitModule;
 
 const extractBondCoords = (svg, bondDetail) => {
     const getStartEndCoords = (bond) => {
@@ -71,7 +65,7 @@ function test_basics() {
     var descrs = JSON.parse(mol.get_descriptors());
     assert.equal(descrs.NumAromaticRings,1);
     assert.equal(descrs.NumRings,1);
-    assert.equal(descrs.amw,94.11299);
+    assert.equal(descrs.amw,94.11299999999999);
 
     var checkStringBinaryFpIdentity = (stringFp, binaryFp) => {
         assert.equal(binaryFp.length, Math.ceil(stringFp.length / 8));
@@ -205,6 +199,13 @@ function test_basics() {
     assert(svg2.search("svg")>0);
     assert(svg.search("#FF7F7F")<0);
     assert(svg2.search("#FF7F7F")>0);
+
+    {
+        var cmol = RDKitModule.get_mol('<?xml version="1.0" encoding="utf-8"?><cml xmlns="http://www.chemaxon.com" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.chemaxon.com http://www.chemaxon.com/marvin/schema/mrvSchema_20_20_0.xsd"><MDocument><MChemicalStruct><molecule molID="m1"><atomArray><atom id="a1" elementType="N" x2="-8.1001" y2="2.8219"/><atom id="a2" elementType="C" x2="-8.8145" y2="2.4094"/><atom id="a3" elementType="C" x2="-8.8145" y2="1.5843"/><atom id="a4" elementType="C" x2="-8.1001" y2="1.1718"/><atom id="a5" elementType="C" x2="-7.3856" y2="1.5843"/><atom id="a6" elementType="C" x2="-7.3856" y2="2.4094"/><atom id="a7" elementType="C" x2="-6.6711" y2="1.1718"/><atom id="a8" elementType="C" x2="-5.9566" y2="1.5842"/><atom id="a9" elementType="C" x2="-5.9566" y2="2.4092"/><atom id="a10" elementType="C" x2="-6.6711" y2="2.8218"/></atomArray><bondArray><bond id="b1" atomRefs2="a2 a3" order="1"/><bond id="b2" atomRefs2="a3 a4" order="2"/><bond id="b3" atomRefs2="a4 a5" order="1"/><bond id="b4" atomRefs2="a5 a6" order="1"/><bond id="b5" atomRefs2="a7 a8" order="1"/><bond id="b6" atomRefs2="a8 a9" order="2"/><bond id="b7" atomRefs2="a9 a10" order="1"/><bond id="b8" atomRefs2="a5 a7" order="2"/><bond id="b9" atomRefs2="a10 a6" order="2"/><bond id="b10" atomRefs2="a1 a2" order="2"/><bond id="b11" atomRefs2="a6 a1" order="1"/></bondArray></molecule></MChemicalStruct></MDocument></cml>');
+        assert(cmol !== null);
+        cmol.delete();
+    }
+
 }
 
 function test_molblock_nostrict() {
@@ -395,11 +396,23 @@ function test_substruct_library(done) {
     var nonExistingQuery = RDKitModule.get_mol('O=C(O)C(c1ccc(cc1)CCN4CCC(c2nc3ccccc3n2CCOCC)CC4)(C)C');
     const numBitOptions = [-1, 0];
     var patternFpArray = [];
-    numBitOptions.forEach((numBits, optIdx) => {
+    var sslibObjs = [];
+    // The numBits options must be processed sequentially rather than with a
+    // concurrent forEach: the numBits === 0 pass has no pattern fingerprints of
+    // its own and deliberately reuses the ones generated during the
+    // numBits === -1 pass via the shared patternFpArray. Launching both
+    // readline streams at once made the completion order of their 'close'
+    // events nondeterministic, so the numBits === 0 pass could finish first and
+    // find patternFpArray still empty (assertion "0 == 300"). Chaining the
+    // passes guarantees the numBits === -1 pass completes first.
+    function runOption(optIdx) {
+        var numBits = numBitOptions[optIdx];
         var smiReader = readline.createInterface({
             input: fs.createReadStream(__dirname + '/../../GraphMol/test_data/compounds.smi')
         });
         var sslib = numBits < 0 ? new RDKitModule.SubstructLibrary() : new RDKitModule.SubstructLibrary(numBits);
+        assert(sslib);
+        sslibObjs.push(sslib);
         assert.equal(sslib.count_matches(query), 0);
         assert.equal(sslib.get_matches(query), JSON.stringify([]));
         assert.equal(sslib.get_matches_as_uint32array(query).length, 0);
@@ -438,6 +451,8 @@ function test_substruct_library(done) {
             assert.equal(patternFpArray.length, sslib.size());
             assert.equal(trustedSmiArray.length, patternFpArray.length);
             var sslib2 = new RDKitModule.SubstructLibrary();
+            assert(sslib2);
+            sslibObjs.push(sslib2);
             for (var i = 0; i < sslib.size(); ++i) {
                 sslib2.add_trusted_smiles_and_pattern_fp(trustedSmiArray[i], patternFpArray[i]);
             }
@@ -478,15 +493,19 @@ function test_substruct_library(done) {
                 var sslib2MatchesUInt32Array = sslib2.get_matches_as_uint32array(nonExistingQuery);
                 assert.equal(sslib2MatchesUInt32Array.length, 0);
             }
-            sslib.delete();
-            sslib2.delete();
             if (optIdx === numBitOptions.length - 1) {
                 done.test_substruct_library = true;
                 query.delete();
                 nonExistingQuery.delete();
+                sslibObjs.forEach((sslib) => {
+                    sslib.delete();
+                });
+            } else {
+                runOption(optIdx + 1);
             }
         });
-    });
+    }
+    runOption(0);
 }
 
 function test_substruct_library_merge_hs() {
@@ -713,12 +732,12 @@ M  END
    -3.4910    1.0942    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
     1.7051    1.0942    0.0000 Cl  0  0  0  0  0  0  0  0  0  0  0  0
    -3.4910   -1.9059    0.0000 Br  0  0  0  0  0  0  0  0  0  0  0  0
-  1  2  2  0
-  2  3  1  0
-  3  4  2  0
-  4  5  1  0
-  5  6  2  0
-  6  1  1  0
+  1  2  1  0
+  2  3  2  0
+  3  4  1  0
+  4  5  2  0
+  5  6  1  0
+  6  1  2  0
   6  8  1  0
   3  9  1  0
   2  7  1  0
@@ -874,7 +893,7 @@ function test_get_mol_no_kekulize() {
         molIsValid = false;
     }
     assert(!molIsValid);
-    mol = RDKitModule.get_mol("c", JSON.stringify({kekulize: false}));
+    let mol = RDKitModule.get_mol("c", JSON.stringify({kekulize: false}));
     assert(mol !== null);
 }
 
@@ -903,7 +922,7 @@ M  RGP  2   7   1   8   2
 M  END
 `);
     assert(mol !== null);
-    smarts = mol.get_smarts();
+    let smarts = mol.get_smarts();
     assert(smarts == "[#6]1:[#6]:[#6]:[#6]:[#6](:[#6]:1-&!@*)-&!@*");
 }
 
@@ -932,7 +951,7 @@ M  RGP  2   7   1   8   2
 M  END
 `);
     assert(mol !== null);
-    cxsmarts = mol.get_cxsmarts();
+    let cxsmarts = mol.get_cxsmarts();
     assert(cxsmarts == "[#6]1:[#6]:[#6]:[#6]:[#6](:[#6]:1-&!@*)-&!@* |" +
         "(-1.0491,1.5839,;-1.7635,1.1714,;-1.7635,0.3463,;-1.0491,-0.0661,;" +
         "-0.3346,0.3463,;-0.3346,1.1714,;0.3798,1.5839,;0.3798,-0.0661,)," +
@@ -1091,7 +1110,7 @@ function test_sanitize() {
 
 function test_removehs() {
     const badValenceSmiles = 'N1C=CC(=O)c2ccc(N(C)(C)(C)(C)C)cc12';
-    mol = RDKitModule.get_mol(badValenceSmiles, JSON.stringify({ sanitize: false, removeHs: false }));
+    let mol = RDKitModule.get_mol(badValenceSmiles, JSON.stringify({ sanitize: false, removeHs: false }));
     assert(mol !== null);
 }
 
@@ -1284,11 +1303,11 @@ M  END
         origSetting = RDKitModule.allow_non_tetrahedral_chirality(true);
         var mol = RDKitModule.get_mol(ctab);
         assert(mol !== null);
-        assert.equal(mol.get_smiles(), "F[Pt@SP3](F)(Cl)Cl");
+        assert.equal(mol.get_smiles(), "[F][Pt@SP3]([F])([Cl])[Cl]");
         RDKitModule.allow_non_tetrahedral_chirality(false);
         var mol = RDKitModule.get_mol(ctab);
         assert(mol !== null);
-        assert.equal(mol.get_smiles(), "F[Pt](F)(Cl)Cl");
+        assert.equal(mol.get_smiles(), "[F][Pt]([F])([Cl])[Cl]");
     } finally {
         RDKitModule.allow_non_tetrahedral_chirality(origSetting);
     }
@@ -1309,7 +1328,7 @@ M  END
     assert.equal(mol.has_prop("test1"), true);
     assert.equal(mol.get_prop("test1"),"val");
     assert.equal(mol.set_prop("test2","val"), true);
-    props = mol.get_prop_list(false, false);
+    let props = mol.get_prop_list(false, false);
     assert.equal(props.get(0), "test1");
     assert.equal(props.get(1), "test2");
     assert.equal(mol.clear_prop("test3"), false);
@@ -1438,9 +1457,12 @@ M  END
     assert(svg2.includes("atom-17"));
     assert(!svg2.includes("atom-18"));
     assert(!svg2.includes("atom-19"));
-    assert(mol.get_molblock().includes("4  3  1  6"));
-    var molblock = mol.get_molblock(JSON.stringify({ useMolBlockWedging: true }));
-    assert(!molblock.includes("4  3  1  6"));
+    var molblock = mol.get_molblock();
+    assert(molblock.includes("4  9  1  1"));
+    assert(molblock.includes("8  9  1  1"));
+    molblock = mol.get_molblock(JSON.stringify({ useMolBlockWedging: true }));
+    assert(molblock.includes("4  9  1  1"));
+    assert(molblock.includes("8  9  1  1"));
     assert(molblock.includes("6  7  1  1"));
     // Here we want to test that the original molblock wedging is preserved and inverted
     // as the coordinates are rigid-body rotated
@@ -1450,7 +1472,6 @@ M  END
     molblock = molCopy.get_molblock(JSON.stringify({ useMolBlockWedging: true }));
     assert(molblock.split('\n').some(line => line.match(/^ [1 ]\d [1 ]\d  [12]  6 *$/)));
     assert(!molblock.split('\n').some(line => line.match(/^ [1 ]\d [1 ]\d  [12]  1 *$/)));
-    assert(!molblock.includes("4  3  1  6"));
     assert(molblock.includes("6  7  1  6"));
     molCopy.delete();
     // Here we want to test that the original molblock wedging gets cleared
@@ -1458,7 +1479,7 @@ M  END
     molCopy = RDKitModule.get_mol_copy(mol);
     assert(JSON.parse(molCopy.generate_aligned_coords(quinoline_scaffold, JSON.stringify({ acceptFailure: false }))));
     molblock = molCopy.get_molblock(JSON.stringify({ useMolBlockWedging: true }));
-    assert(molblock.split('\n').some(line => line.match(/^ [1 ]\d [1 ]\d  [12]  6 *$/)));
+    assert(!molblock.split('\n').some(line => line.match(/^ [1 ]\d [1 ]\d  [12]  6 *$/)));
     assert(molblock.split('\n').some(line => line.match(/^ [1 ]\d [1 ]\d  [12]  1 *$/)));
     molCopy.delete();
     mol.delete();
@@ -1550,12 +1571,12 @@ M  END
  10 12  1  0
   6 12  1  6
   2 13  1  0
- 13 14  2  0
- 14 15  1  0
- 15 16  2  0
- 16 17  1  0
- 17 18  2  0
- 13 18  1  0
+ 13 14  1  0
+ 14 15  2  0
+ 15 16  1  0
+ 16 17  2  0
+ 17 18  1  0
+ 13 18  2  0
  17 19  1  0
  19 20  1  0
  20 21  1  0
@@ -3046,7 +3067,7 @@ M  END
 
 function test_relabel_mapped_dummies() {
     var core = RDKitModule.get_mol("c1cc([4*:2])c([3*:1])cn1");
-    assert.equal(core.get_cxsmiles(), "c1cc([4*:2])c([3*:1])cn1 |atomProp:3.dummyLabel.*:3.molAtomMapNumber.2:5.dummyLabel.*:5.molAtomMapNumber.1|");
+    assert.equal(core.get_cxsmiles(), "c1cc([4*:2])c([3*:1])cn1");
     core.delete();
     core = RDKitModule.get_mol("c1cc([4*:2])c([3*:1])cn1", JSON.stringify({mappedDummiesAreRGroups: true}));
     assert.equal(core.get_cxsmiles(), "*c1ccncc1* |atomProp:0.dummyLabel.R2:7.dummyLabel.R1|");
@@ -3138,13 +3159,13 @@ M  END
             const canonicalCXSmiles = mol.get_cxsmiles();
             const [_, canonicalSmiles, wedging] = canonicalCXSmiles.match(/^(\S+) \|\([^\)]+\),([^\|]+)\|$/);
             assert(canonicalSmiles === 'N[C@@H]1C[C@@H]2C[C@H]1[C@@H](O)C2');
-            assert(wedging === 'wD:3.9,wU:1.0,5.4,6.7');
+            assert(wedging === 'wU:1.0,3.3,5.4,6.7');
         }
         ['{}', ''].forEach((emptyJson) => {
             const canonicalCXSmiles = mol.get_cxsmiles(emptyJson);
             const [_, canonicalSmiles, wedging] = canonicalCXSmiles.match(/^(\S+) \|\([^\)]+\),([^\|]+)\|$/);
             assert(canonicalSmiles === 'N[C@@H]1C[C@@H]2C[C@H]1[C@@H](O)C2');
-            assert(wedging === 'wD:3.9,wU:1.0,5.4,6.7');
+            assert(wedging === 'wU:1.0,3.3,5.4,6.7');
         });
         {
             const canonicalCXSmiles = mol.get_cxsmiles(JSON.stringify({restoreBondDirOption: 'RestoreBondDirOptionTrue'}));
@@ -3155,11 +3176,11 @@ M  END
         {
             const nonCanonicalCXSmilesNoStereo = mol.get_cxsmiles(JSON.stringify({doIsomericSmiles: false, canonical: false, CX_ALL_BUT_COORDS: true}));
             assert(nonCanonicalCXSmilesNoStereo === 'OC1CC2CC(N)C1C2');
-            const nonCanonicalCXSmilesNoStereoAtomProp = `${nonCanonicalCXSmilesNoStereo} |atomProp:1.atomProp.1&#46;234|`;
+            const nonCanonicalCXSmilesNoStereoAtomProp = `${nonCanonicalCXSmilesNoStereo} |atomProp:1.atomProp.1.234|`;
             const molWithAtomProp = RDKitModule.get_mol(nonCanonicalCXSmilesNoStereoAtomProp);
             assert(molWithAtomProp);
             const cxSmilesWithAtomProp = molWithAtomProp.get_cxsmiles(JSON.stringify({CX_ALL_BUT_COORDS: true}));
-            assert(cxSmilesWithAtomProp === 'NC1CC2CC(O)C1C2 |atomProp:5.atomProp.1&#46;234|');
+            assert(cxSmilesWithAtomProp === 'NC1CC2CC(O)C1C2 |atomProp:5.atomProp.1.234|');
             molWithAtomProp.delete();
         }
         mol.delete();
@@ -3173,12 +3194,12 @@ M  END
         assert(chiralQuery.get_smarts(JSON.stringify({doIsomericSmiles: false})) === 'N-[C&H1](-C(-O)=O)-C(-C)-C');
     }
     {
-        const chiralQuery = RDKitModule.get_qmol('N-[C@H](-C(-O)=O)-C(-C)-C |atomProp:1.atomProp.1&#46;234|');
-        assert(chiralQuery.get_cxsmarts() === 'N-[C@&H1](-C(-O)=O)-C(-C)-C |atomProp:1.atomProp.1&#46;234|');
+        const chiralQuery = RDKitModule.get_qmol('N-[C@H](-C(-O)=O)-C(-C)-C |atomProp:1.atomProp.1.234|');
+        assert(chiralQuery.get_cxsmarts() === 'N-[C@&H1](-C(-O)=O)-C(-C)-C |atomProp:1.atomProp.1.234|');
         ['', '{}'].forEach((emptyJson) => {
-            assert(chiralQuery.get_cxsmarts(emptyJson) === 'N-[C@&H1](-C(-O)=O)-C(-C)-C |atomProp:1.atomProp.1&#46;234|');
+            assert(chiralQuery.get_cxsmarts(emptyJson) === 'N-[C@&H1](-C(-O)=O)-C(-C)-C |atomProp:1.atomProp.1.234|');
         });
-        assert(chiralQuery.get_cxsmarts(JSON.stringify({doIsomericSmiles: false})) === 'N-[C&H1](-C(-O)=O)-C(-C)-C |atomProp:1.atomProp.1&#46;234|');
+        assert(chiralQuery.get_cxsmarts(JSON.stringify({doIsomericSmiles: false})) === 'N-[C&H1](-C(-O)=O)-C(-C)-C |atomProp:1.atomProp.1.234|');
     }
 }
 
@@ -3251,22 +3272,33 @@ function test_get_molblock_use_molblock_wedging() {
     2.5834   -2.7186    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
   2  1  1  1
   2  3  1  0
-  4  3  1  0
+  4  3  1  6
   4  5  1  0
   6  5  1  0
   6  7  1  1
   6  8  1  0
   8  9  1  1
   8  2  1  0
-  4  9  1  1
+  4  9  1  0
 M  END
 `;
     var mol = RDKitModule.get_mol(mb);
     assert(mol);
+    assert(mol.get_smiles() === 'N[C@H]1C[C@H]2C[C@@H]1[C@H](O)C2');
     var molCopy = RDKitModule.get_mol_copy(mol);
     assert(molCopy);
     var mbRDKitWedging = mol.get_molblock();
     assert(mbRDKitWedging !== mb);
+    assert(mbRDKitWedging.includes('  4  9  1  1') ||
+        mbRDKitWedging.includes('  4  9  1  6'));
+    assert(mbRDKitWedging.includes('  8  9  1  1') ||
+        mbRDKitWedging.includes('  8  9  1  6'));
+    assert(mbRDKitWedging.includes('  4  3  1  0'));
+    assert(mbRDKitWedging.includes('  8  2  1  0'));
+    assert(!mbRDKitWedging.includes('  9  4  1  1') &&
+        !mbRDKitWedging.includes('  9  4  1  6'));
+    assert(!mbRDKitWedging.includes('  9  8  1  1') &&
+        !mbRDKitWedging.includes('  9  8  1  6'));
     var mbOrigWedging = mol.get_molblock(JSON.stringify({useMolBlockWedging: true}));
     assert(mb === mbOrigWedging);
     var mbRDKitWedgingPostOrig = mol.get_molblock();
@@ -3585,18 +3617,6 @@ function test_multicore_rgd() {
     }
 }
 
-function test_multi_highlights() {
-    const mol = RDKitModule.get_mol('[H]c1cc2c(-c3ccnc(Nc4ccc(F)c(F)c4)n3)c(-c3cccc(C(F)(F)F)c3)nn2nc1C', JSON.stringify({removeHs: false}));
-    const details = '{"width":250,"height":200,"highlightAtomMultipleColors":{"15":[[0.941,0.894,0.259]],"17":[[0,0.62,0.451]],"21":[[0.902,0.624,0]],"22":[[0.902,0.624,0]],"23":[[0.902,0.624,0]],"24":[[0.902,0.624,0]],"25":[[0.902,0.624,0]],"26":[[0.902,0.624,0]],"27":[[0.902,0.624,0]],"28":[[0.902,0.624,0]],"29":[[0.902,0.624,0]],"30":[[0.902,0.624,0]],"35":[[0.337,0.706,0.914]]},"highlightBondMultipleColors":{"14":[[0.941,0.894,0.259]],"16":[[0,0.62,0.451]],"20":[[0.902,0.624,0]],"21":[[0.902,0.624,0]],"22":[[0.902,0.624,0]],"23":[[0.902,0.624,0]],"24":[[0.902,0.624,0]],"25":[[0.902,0.624,0]],"26":[[0.902,0.624,0]],"27":[[0.902,0.624,0]],"28":[[0.902,0.624,0]],"29":[[0.902,0.624,0]],"34":[[0.337,0.706,0.914]],"38":[[0.902,0.624,0]]},"highlightAtomRadii":{"15":0.4,"17":0.4,"21":0.4,"22":0.4,"23":0.4,"24":0.4,"25":0.4,"26":0.4,"27":0.4,"28":0.4,"29":0.4,"30":0.4,"35":0.4},"highlightLineWidthMultipliers":{"14":2,"16":2,"20":2,"21":2,"22":2,"23":2,"24":2,"25":2,"26":2,"27":2,"28":2,"29":2,"34":2,"38":2}}';
-    const svgWithDetails = mol.get_svg_with_highlights(details);
-    assert(svgWithDetails.includes('ellipse'));
-    const COLORS = ['#009E73', '#55B4E9', '#E69F00', '#EFE342'];
-    assert(COLORS.every((color) => svgWithDetails.includes(color)));
-    const svgWithOutDetails = mol.get_svg_with_highlights('');
-    assert(!svgWithOutDetails.includes('ellipse'));
-    assert(!COLORS.some((color) => svgWithOutDetails.includes(color)));
-    mol.delete();
-}
 
 function test_bw_palette() {
     const mol = RDKitModule.get_mol('N');
@@ -3750,6 +3770,523 @@ M  END
     mol.delete();
 }
 
+function test_png_metadata() {
+    const PNG_COLCHICINE_NO_METADATA = "/../../GraphMol/FileParsers/test_data/colchicine.no_metadata.png";
+    const PNG_COLCHICINE_WITH_METADATA = "/../../GraphMol/FileParsers/test_data/colchicine.png";
+    const PNG_PENICILLIN_METADATA = "penicillin_metadata.png";
+    const PNG_PENICILLIN_AMOXICILLIN_METADATA = "penicillin_amoxicillin_metadata.png";
+    const PNG_COLCHICINE_AMOXICILLIN_METADATA = "colchicine_amoxicillin_metadata.png";
+    const BENZYLPENICILLIN_SMI = "CC1([C@@H](N2[C@H](S1)[C@@H](C2=O)NC(=O)Cc3ccccc3)C(=O)O)C";
+    const BENZYLPENICILLIN_CAN_SMI = "CC1(C)S[C@@H]2[C@H](NC(=O)Cc3ccccc3)C(=O)N2[C@H]1C(=O)O";
+    const AMOXICILLIN_SMI = "O=C(O)[C@@H]2N3C(=O)[C@@H](NC(=O)[C@@H](c1ccc(O)cc1)N)[C@H]3SC2(C)C";
+    const AMOXICILLIN_CAN_SMI = "CC1(C)S[C@@H]2[C@H](NC(=O)[C@H](N)c3ccc(O)cc3)C(=O)N2[C@H]1C(=O)O";
+    let mol;
+    let mols;
+    let molSan;
+    const png_no_metadata_buf = fs.readFileSync(__dirname + PNG_COLCHICINE_NO_METADATA);
+    const png_no_metadata_blob = new Uint8Array(png_no_metadata_buf.length);
+    const png_no_metadata_blob2 = new Uint8Array(png_no_metadata_buf.length);
+    png_no_metadata_buf.copy(png_no_metadata_blob);
+    png_no_metadata_buf.copy(png_no_metadata_blob2);
+    const png_with_metadata_buf = fs.readFileSync(__dirname + PNG_COLCHICINE_WITH_METADATA);
+    const png_with_metadata_blob = new Uint8Array(png_with_metadata_buf.length);
+    png_with_metadata_buf.copy(png_with_metadata_blob);
+    assert(!RDKitModule.get_mol_from_png_blob(png_no_metadata_blob));
+    assert(!RDKitModule.get_mols_from_png_blob(png_no_metadata_blob));
+    let penicillin = RDKitModule.get_mol(BENZYLPENICILLIN_SMI);
+    assert(penicillin);
+    assert(penicillin.set_new_coords());
+    let png_penicillin_metadata_blob = penicillin.add_to_png_blob(png_no_metadata_blob,
+        "{\"includePkl\":false,\"includeSmiles\":true,\"includeMol\":true}");
+    penicillin.delete();
+    assert(png_penicillin_metadata_blob);
+    fs.writeFileSync(PNG_PENICILLIN_METADATA, png_penicillin_metadata_blob);
+    penicillin = RDKitModule.get_mol_from_png_blob(png_penicillin_metadata_blob);
+    assert(penicillin);
+    assert.equal(penicillin.has_coords(), 2);
+    penicillin.delete();
+    RDKitModule.enable_logging()
+    mol = RDKitModule.get_mol_from_png_blob(png_with_metadata_blob);
+    assert(mol);
+    assert.equal(mol.has_coords(), 2);
+    mol.delete();
+    mols = RDKitModule.get_mols_from_png_blob(png_with_metadata_blob);
+    assert(!mols);
+    mols = RDKitModule.get_mols_from_png_blob(png_with_metadata_blob,
+        JSON.stringify({ includePkl: true, includeSmiles: true }));
+    assert(!mols);
+    mols = RDKitModule.get_mols_from_png_blob(
+        png_with_metadata_blob, JSON.stringify({ includeSmiles: true }));
+    assert(mols);
+    assert.equal(mols.size(), 1);
+    mol = mols.next();
+    assert.equal(mol.has_coords(), 2);
+    mol.delete();
+    mols.delete();
+    assert(!RDKitModule.get_mol_from_png_blob(png_penicillin_metadata_blob,
+        "{\"includePkl\":true,\"includeSmiles\":false,\"includeMol\":false}"));
+    penicillin = RDKitModule.get_mol_from_png_blob(png_penicillin_metadata_blob,
+        "{\"includePkl\":false,\"includeSmiles\":false,\"includeMol\":true,\"sanitize\":false,\"removeHs\":false,\"assignStereo\":false,\"fastFindRings\":false}");
+    assert(penicillin);
+    assert.equal(penicillin.has_coords(), 2);
+    let smi = penicillin.get_smiles();
+    assert.notEqual(smi, BENZYLPENICILLIN_CAN_SMI);
+    molSan = RDKitModule.get_mol(smi)
+    assert.equal(molSan.get_smiles(), BENZYLPENICILLIN_CAN_SMI);
+    molSan.delete();
+    penicillin.delete();
+    assert(!RDKitModule.get_mol_from_png_blob(png_no_metadata_blob2));
+    penicillin = RDKitModule.get_mol(BENZYLPENICILLIN_SMI);
+    assert(penicillin);
+    let amoxicillin = RDKitModule.get_mol(AMOXICILLIN_SMI);
+    assert(amoxicillin);
+    assert(amoxicillin.set_new_coords());
+    png_penicillin_metadata_blob = penicillin.add_to_png_blob(png_no_metadata_blob2,
+        "{\"includePkl\":false,\"includeMol\":true,\"CX_ALL_BUT_COORDS\":true}");
+    assert(png_penicillin_metadata_blob);
+    let png_penicillin_amoxicillin_metadata_blob = amoxicillin.add_to_png_blob(png_penicillin_metadata_blob,
+        "{\"includePkl\":false,\"includeMol\":true,\"CX_ALL_BUT_COORDS\":true}");
+    assert(png_penicillin_amoxicillin_metadata_blob);
+    fs.writeFileSync(PNG_PENICILLIN_AMOXICILLIN_METADATA, png_penicillin_amoxicillin_metadata_blob);
+    mol = RDKitModule.get_mol_from_png_blob(png_penicillin_amoxicillin_metadata_blob,
+        "{\"sanitize\":false,\"removeHs\":false,\"assignStereo\":false,\"fastFindRings\":false}");
+    assert(mol);
+    assert(!mol.has_coords());
+    smi = mol.get_smiles();
+    assert.equal(smi, BENZYLPENICILLIN_CAN_SMI);
+    mol.delete();
+    assert(!RDKitModule.get_mol_from_png_blob(png_penicillin_amoxicillin_metadata_blob,
+        "{\"includePkl\":false,\"includeSmiles\":false,\"includeMol\":false}"));
+    mol = RDKitModule.get_mol_from_png_blob(png_penicillin_amoxicillin_metadata_blob,
+        "{\"includePkl\":true,\"includeSmiles\":false,\"includeMol\":true}");
+    assert(mol);
+    assert.equal(mol.has_coords(), 2);
+    smi = mol.get_smiles();
+    assert.equal(smi, BENZYLPENICILLIN_CAN_SMI);
+    mol.delete();
+    mols = RDKitModule.get_mols_from_png_blob(png_penicillin_amoxicillin_metadata_blob);
+    assert(!mols);
+    mols = RDKitModule.get_mols_from_png_blob(
+        png_penicillin_amoxicillin_metadata_blob, JSON.stringify({ includeSmiles: true }));
+    assert(mols);
+    assert.equal(mols.size(), 2);
+    mol = mols.at(0);
+    assert(!mol.has_coords());
+    smi = mol.get_smiles();
+    assert.equal(smi, BENZYLPENICILLIN_CAN_SMI);
+    assert(mol.get_morgan_fp());
+    mol.delete();
+    mol = mols.at(1);
+    assert(!mol.has_coords());
+    smi = mol.get_smiles();
+    assert.equal(smi, AMOXICILLIN_CAN_SMI);
+    assert(mol.get_morgan_fp());
+    mol.delete();
+    mols.delete();
+    mols = RDKitModule.get_mols_from_png_blob(png_penicillin_amoxicillin_metadata_blob, JSON.stringify({
+        includePkl: false, includeMol: true, sanitize: false, removeHs: false, assignStereo: false, fastFindRings: false
+    }));
+    assert(mols);
+    assert.equal(mols.size(), 2);
+    mol = mols.at(0);
+    assert(mol.has_coords());
+    smi = mol.get_smiles();
+    assert.notEqual(smi, BENZYLPENICILLIN_CAN_SMI);
+    molSan = RDKitModule.get_mol(smi)
+    assert.equal(molSan.get_smiles(), BENZYLPENICILLIN_CAN_SMI);
+    molSan.delete();
+    mol.delete();
+    mol = mols.at(1);
+    assert(mol.has_coords());
+    smi = mol.get_smiles();
+    assert.notEqual(smi, AMOXICILLIN_CAN_SMI);
+    molSan = RDKitModule.get_mol(smi)
+    assert.equal(molSan.get_smiles(), AMOXICILLIN_CAN_SMI);
+    molSan.delete();
+    mol.delete();
+    mols.delete();
+    let png_colchicine_amoxicillin_metadata_blob = amoxicillin.add_to_png_blob(
+        png_with_metadata_blob, JSON.stringify({ includeMol: true, CX_ALL_BUT_COORDS:true }));
+    assert(png_colchicine_amoxicillin_metadata_blob);
+    fs.writeFileSync(PNG_COLCHICINE_AMOXICILLIN_METADATA, png_colchicine_amoxicillin_metadata_blob);
+    mols = RDKitModule.get_mols_from_png_blob(png_colchicine_amoxicillin_metadata_blob,
+        "{\"includePkl\":false,\"includeMol\":true}");
+    assert.equal(mols.size(), 1);
+    mol = mols.at(0);
+    assert.equal(mol.has_coords(), 2);
+    mol.delete();
+    mols.delete();
+    mols = RDKitModule.get_mols_from_png_blob(png_colchicine_amoxicillin_metadata_blob,
+        "{\"includeSmiles\":true}");
+    assert.equal(mols.size(), 2);
+    assert.equal(mols.at(0).has_coords(), 2);
+    assert(!mols.at(1).has_coords());
+    mols.delete();
+    penicillin.delete();
+    amoxicillin.delete();
+
+    const colchicine = RDKitModule.get_mol('COc1cc2c(c(OC)c1OC)-c1ccc(OC)c(=O)cc1[C@@H](NC(C)=O)CC2');
+    assert(colchicine);
+    png_no_metadata_buf.copy(png_no_metadata_blob);
+    let png_colchicine_metadata_blob;
+    png_colchicine_metadata_blob = colchicine.add_to_png_blob(png_no_metadata_blob);
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert(!mol.has_coords());
+    mol.delete();
+    // use SMILES
+    png_colchicine_metadata_blob = colchicine.add_to_png_blob(png_no_metadata_blob,
+        JSON.stringify({ includePkl: false }));
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert(!mol.has_coords());
+    mol.delete();
+    // use MOL
+    png_colchicine_metadata_blob = colchicine.add_to_png_blob(png_no_metadata_blob,
+        JSON.stringify({ includePkl: false, includeSmiles: false, includeMol: true }));
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert.equal(mol.has_coords(), 2);
+    mol.delete();
+    // use PKL
+    colchicine.set_new_coords();
+    assert.equal(colchicine.has_coords(), 2);
+    const PROPERTY_NAME = 'property';
+    const PROPERTY_VALUE = 'value';
+    colchicine.set_prop(PROPERTY_NAME, PROPERTY_VALUE);
+    png_colchicine_metadata_blob = colchicine.add_to_png_blob(png_no_metadata_blob, JSON.stringify({
+        includePkl: true, includeSmiles: false, includeMol: false, propertyFlags: { NoProps: true }
+    }));
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert.equal(mol.has_coords(), 2);
+    assert(!mol.has_prop(PROPERTY_NAME));
+    mol.delete();
+    png_colchicine_metadata_blob = colchicine.add_to_png_blob(png_no_metadata_blob, JSON.stringify({
+        includePkl: true, includeSmiles: false, includeMol: false, propertyFlags: { AllProps: true }
+    }));
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert.equal(mol.has_coords(), 2);
+    assert(mol.has_prop(PROPERTY_NAME));
+    assert(mol.get_prop(PROPERTY_NAME) == PROPERTY_VALUE);
+    mol.delete();
+    png_colchicine_metadata_blob = colchicine.add_to_png_blob(png_no_metadata_blob, JSON.stringify({
+        includePkl: false, includeSmiles: true, includeMol: false,
+        propertyFlags: { NoProps: true }, CX_ALL_BUT_COORDS: true
+    }));
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert(!mol.has_coords());
+    assert(!mol.has_prop(PROPERTY_NAME));
+    mol.delete();
+    // use original wedging
+    const colchicineUnusualWedging = RDKitModule.get_mol(`
+     RDKit          2D
+
+ 29 31  0  0  0  0  0  0  0  0999 V2000
+    6.4602    1.0300    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    5.3062    1.9883    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    3.8993    1.4680    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.7453    2.4262    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.3384    1.9059    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.0856    0.4273    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.2396   -0.5309    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.9868   -2.0094    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    3.1408   -2.9677    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    3.6465   -0.0106    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    4.8005   -0.9688    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    4.5477   -2.4474    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.2280   -0.2968    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.1857   -1.7387    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.6836   -2.9611    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.1813   -3.0436    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.7569   -4.4288    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -4.2442   -4.6230    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -3.1797   -1.9240    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -4.6215   -2.3378    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.9268   -0.4455    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.6132    0.2787    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.0269    1.7205    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -3.5055    1.9733    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+   -4.0258    3.3802    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -5.5043    3.6330    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -3.0675    4.5342    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.1576    2.9429    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.3401    3.0254    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  2  3  1  0
+  3  4  2  0
+  4  5  1  0
+  5  6  2  0
+  6  7  1  0
+  7  8  1  0
+  8  9  1  0
+  7 10  2  0
+ 10 11  1  0
+ 11 12  1  0
+  6 13  1  0
+ 13 14  2  0
+ 14 15  1  0
+ 15 16  2  0
+ 16 17  1  0
+ 17 18  1  0
+ 16 19  1  0
+ 19 20  2  0
+ 19 21  1  0
+ 21 22  2  0
+ 23 22  1  1
+ 23 24  1  0
+ 24 25  1  0
+ 25 26  1  0
+ 25 27  2  0
+ 23 28  1  0
+ 28 29  1  0
+ 10  3  1  0
+ 22 13  1  0
+ 29  5  1  0
+M  END
+`);
+    assert(colchicineUnusualWedging);
+    assert.equal(colchicineUnusualWedging.has_coords(), 2);
+    assert(colchicineUnusualWedging.get_cxsmiles().includes('wU:22.24|'));
+    assert(colchicineUnusualWedging.get_cxsmiles(JSON.stringify({ CX_ALL: true, restoreBondDirOption: 'RestoreBondDirOptionTrue' })).includes('wU:22.23|'));
+    png_colchicine_metadata_blob = colchicineUnusualWedging.add_to_png_blob(png_no_metadata_blob, JSON.stringify({
+        includePkl: true, includeSmiles: true, includeMol: true,
+        propertyFlags: { AtomProps: true, BondProps: true }
+    }));
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    // the mol is restored from pickle, so it will retain
+    // original molblock wedging
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert.equal(mol.has_coords(), 2);
+    assert(mol.get_cxsmiles(JSON.stringify({ CX_ALL: true, restoreBondDirOption: 'RestoreBondDirOptionTrue' })).includes('wU:22.23|'));
+    assert(mol.get_cxsmiles(JSON.stringify({ CX_ALL: true, restoreBondDirOption: 'RestoreBondDirOptionClear' })).includes('wU:22.24|'));
+    assert(mol.get_molblock().includes(' 23 24  1  1'));
+    assert(mol.get_molblock(JSON.stringify({ useMolBlockWedging: true })).includes(' 23 22  1  1'));
+    mol.delete();
+    // the mol is restored from CXSMILES, so it will not retain
+    // original molblock wedging, as it was not stored in the CXSMILES string
+    png_colchicine_metadata_blob = colchicineUnusualWedging.add_to_png_blob(png_no_metadata_blob, JSON.stringify({
+        includePkl: false, includeSmiles: true, includeMol: true,
+        propertyFlags: { AtomProps: true, BondProps: true }
+    }));
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert.equal(mol.has_coords(), 2);
+    assert(mol.get_cxsmiles(JSON.stringify({ CX_ALL: true, restoreBondDirOption: 'RestoreBondDirOptionTrue' })).includes('wU:22.24|'));
+    assert(mol.get_cxsmiles(JSON.stringify({ CX_ALL: true, restoreBondDirOption: 'RestoreBondDirOptionClear' })).includes('wU:22.24|'));
+    assert(mol.get_molblock().includes(' 23 24  1  1'));
+    assert(mol.get_molblock(JSON.stringify({ useMolBlockWedging: true })).includes(' 23 24  1  1'));
+    mol.delete();
+    // the mol is restored from CXSMILES, but restoreBondDirOption was set
+    // to 'RestoreBondDirOptionTrue', so it will not retain
+    // original molblock wedging, as it was stored in the CXSMILES string
+    png_colchicine_metadata_blob = colchicineUnusualWedging.add_to_png_blob(png_no_metadata_blob, JSON.stringify({
+        includePkl: false, includeSmiles: true, includeMol: true,
+        propertyFlags: { AtomProps: true, BondProps: true },
+        restoreBondDirOption: 'RestoreBondDirOptionTrue'
+    }));
+    mol = RDKitModule.get_mol_from_png_blob(png_colchicine_metadata_blob);
+    assert(mol);
+    assert.equal(mol.get_num_atoms(), 29);
+    assert.equal(mol.has_coords(), 2);
+    assert(mol.get_cxsmiles(JSON.stringify({ CX_ALL: true, restoreBondDirOption: 'RestoreBondDirOptionTrue' })).includes('wU:22.23|'));
+    assert(mol.get_cxsmiles(JSON.stringify({ CX_ALL: true, restoreBondDirOption: 'RestoreBondDirOptionClear' })).includes('wU:22.24|'));
+    assert(mol.get_molblock().includes(' 23 22  1  1'));
+    assert(mol.get_molblock(JSON.stringify({ useMolBlockWedging: true })).includes(' 23 22  1  1'));
+    mol.delete();
+    colchicineUnusualWedging.delete();
+}
+
+function test_combine_with() {
+    {
+        var mol = RDKitModule.get_mol("CC");
+        assert(mol);
+        var other = RDKitModule.get_mol("NCC");
+        assert(other);
+        assert(!mol.combine_with(other));
+        assert.equal(mol.get_num_atoms(), 5);
+        assert(mol.get_smiles() === "CC.CCN");
+        mol.delete();
+        other.delete();
+    }
+    {
+        var mol = RDKitModule.get_mol("C1CC1 |(0.866025,0,;-0.433013,0.75,;-0.433013,-0.75,)|");
+        var mol_copy = RDKitModule.get_mol_copy(mol);
+        assert(mol);
+        var other = RDKitModule.get_mol("C1CNC1 |(-1.06066,0,;0,-1.06066,;1.06066,0,;0,1.06066,)|");
+        assert(other);
+        assert(!mol.combine_with(other, JSON.stringify({offset: [4.0, 0.0, 0.0]})));
+        assert.equal(mol.get_num_atoms(), 7);
+        assert(mol.get_smiles() === "C1CC1.C1CNC1");
+        assert(mol.get_molblock().includes("    4.0000"));
+        mol.delete();
+        assert(!mol_copy.combine_with(other, JSON.stringify({offset: [9.0, 0.0, 0.0]})));
+        assert.equal(mol_copy.get_num_atoms(), 7);
+        assert(mol_copy.get_smiles() === "C1CC1.C1CNC1");
+        assert(mol_copy.get_molblock().includes("    9.0000"));
+        mol_copy.delete();
+        other.delete();
+    }
+}
+
+function test_get_coords() {
+    {
+        var mol = RDKitModule.get_mol("C1CC1 |(0.866025,0,;-0.433013,0.75,;-0.433013,-0.75,)|");
+        assert(mol);
+        assert.equal(mol.has_coords(), 2);
+        var pos = mol.get_coords();
+        assert(Array.isArray(pos));
+        assert(pos.length === mol.get_num_atoms());
+        assert(pos.every((xyz) => Array.isArray(xyz) && xyz.length === 3 && xyz.every((c) => typeof c === "number")));
+        assert(JSON.stringify(pos) === "[[0.866025,0,0],[-0.433013,0.75,0],[-0.433013,-0.75,0]]");
+        mol.delete();
+    }
+    {
+        var mol = RDKitModule.get_mol("C1CC1");
+        assert(mol);
+        assert(!mol.has_coords());
+        var pos = mol.get_coords();
+        assert(Array.isArray(pos));
+        assert(!pos.length);
+        mol.delete();
+    }
+}
+
+function test_get_v3K_v2K_molblock() {
+    var mol = RDKitModule.get_mol('c1cc(O)ccc1');
+    assert(mol);
+    var molblock = mol.get_v3Kmolblock();
+    var mol2 = RDKitModule.get_mol(molblock);
+    assert(mol2);
+    var smiles = mol2.get_smiles();
+    assert(smiles === 'Oc1ccccc1');
+    mol2.delete();
+    molblock = mol.get_v3Kmolblock(JSON.stringify({ kekulize: false }));
+    assert(molblock.includes('M  V30 1 4 1 2'));
+    molblock = mol.get_molblock(JSON.stringify({ forceMDLVersion: 'V3000' }));
+    assert(molblock.includes('V3000'));
+    molblock = mol.get_v3Kmolblock(JSON.stringify({ forceMDLVersion: 'V2000' }));
+    assert(molblock.includes('V3000'));
+    mol.delete();
+    var mol3 = RDKitModule.get_mol('N->[Pt+2](Cl)(Cl)<-N');
+    assert(mol3);
+    molblock = mol3.get_molblock();
+    assert(molblock.includes('V3000'));
+    assert(molblock.includes('M  V30 4 9 5 2'));
+    molblock = mol3.get_molblock(JSON.stringify({forceMDLVersion: 'V2000'}));
+    assert(molblock.includes('V2000'));
+    assert(molblock.includes('  5  2  9  0'));
+    molblock = mol3.get_v3Kmolblock(JSON.stringify({forceMDLVersion: 'V2000'}));
+    assert(molblock.includes('V3000'));
+    assert(molblock.includes('M  V30 4 9 5 2'));
+    molblock = mol3.get_v2Kmolblock(JSON.stringify({forceMDLVersion: 'V3000'}));
+    assert(molblock.includes('V2000'));
+    assert(molblock.includes('  5  2  9  0'));
+    mol3.delete();
+}
+
+function test_return_draw_coords() {
+    var mb = `
+     RDKit          2D
+
+  3  3  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.8930    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.7734   -0.4465    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.7734   -0.4465    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  2  3  1  0
+  1  3  1  0
+M  END`;
+    var reference;
+    var highlight;
+    var aboveTol;
+    var mol = RDKitModule.get_mol(mb);
+    assert(mol);
+    let res = mol.get_svg_with_highlights(JSON.stringify({
+        width: 300,
+        height: 200,
+        padding: 0.2,
+        returnDrawCoords: true
+    }));
+    assert(res);
+    res = JSON.parse(res);
+    assert(res.drawCoords);
+    assert(res.svg);
+    reference = res.drawCoords.flat();
+    res = mol.get_svg_with_highlights(JSON.stringify({
+        width: 300,
+        height: 200,
+        padding: 0.2,
+        atoms: [0],
+        returnDrawCoords: true
+    }));
+    assert(res);
+    res = JSON.parse(res);
+    assert(res.drawCoords);
+    assert(res.svg);
+    highlight = res.drawCoords.flat();
+    aboveTol = reference.some((ref, i) => (Math.abs(ref - highlight[i]) > 0.1));
+    assert(aboveTol);
+    res = mol.get_svg_with_highlights(JSON.stringify({
+        width: 300,
+        height: 200,
+        padding: 0.2,
+        atoms: [0],
+        returnDrawCoords: true,
+        drawingExtentsInclude: {
+            ALL: true,
+            HIGHLIGHTS: false
+        }
+    }));
+    assert(res);
+    res = JSON.parse(res);
+    assert(res.drawCoords);
+    assert(res.svg);
+    highlight = res.drawCoords.flat();
+    aboveTol = reference.some((ref, i) => (Math.abs(ref - highlight[i]) > 0.1));
+    assert(!aboveTol);
+    mol.delete();
+}
+
+function test_get_substruct_match_params() {
+    var mol = RDKitModule.get_mol('Br[C@H](F)CCC[C@@H](Br)F');
+    var query1 = RDKitModule.get_mol('Br[#6@H](C)F');
+    var query2 = RDKitModule.get_mol('Br[#6@@H](C)F');
+    assert(mol && query1 && query2);
+    var res1;
+    var res2;
+    res1 = JSON.parse(mol.get_substruct_matches(query1));
+    res2 = JSON.parse(mol.get_substruct_matches(query2));
+    assert (res1.length === 2);
+    assert (res2.length === 2);
+    res1.sort((a, b) => a.atoms - b.atoms);
+    res2.sort((a, b) => a.atoms - b.atoms);
+    assert.equal(JSON.stringify(res1), JSON.stringify(res2));
+    res1 = JSON.parse(mol.get_substruct_match(query1));
+    res2 = JSON.parse(mol.get_substruct_match(query2));
+    assert (!Array.isArray(res1) && !Array.isArray(res2));
+    assert.equal(JSON.stringify(res1), JSON.stringify(res2));
+    res1 = JSON.parse(mol.get_substruct_matches(query1, JSON.stringify({ useChirality: true })));
+    res2 = JSON.parse(mol.get_substruct_matches(query2, JSON.stringify({ useChirality: true })));
+    assert (res1.length === 1);
+    assert (res2.length === 1);
+    assert.notEqual(JSON.stringify(res1), JSON.stringify(res2));
+    res1 = JSON.parse(mol.get_substruct_match(query1, JSON.stringify({ useChirality: true })));
+    res2 = JSON.parse(mol.get_substruct_match(query2, JSON.stringify({ useChirality: true })));
+    assert (!Array.isArray(res1) && !Array.isArray(res2));
+    assert.notEqual(JSON.stringify(res1), JSON.stringify(res2));
+}
+
 initRDKitModule().then(function(instance) {
     var done = {};
     const waitAllTestsFinished = () => {
@@ -3844,6 +4381,12 @@ initRDKitModule().then(function(instance) {
     test_pickle();
     test_remove_hs_details();
     test_get_mol_remove_hs();
+    test_png_metadata();
+    test_combine_with();
+    test_get_coords();
+    test_get_v3K_v2K_molblock();
+    test_return_draw_coords();
+    test_get_substruct_match_params();
 
     waitAllTestsFinished().then(() =>
         console.log("Tests finished successfully")

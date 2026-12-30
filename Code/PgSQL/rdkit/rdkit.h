@@ -48,9 +48,11 @@ extern "C" {
 #endif
 #endif
 
-#define RDKIT_FREE_IF_COPY_P(ptrsrc, ptrori)                   \
-  do {                                                         \
-    if ((Pointer)(ptrsrc) != (Pointer)(ptrori)) pfree(ptrsrc); \
+#define RDKIT_FREE_IF_COPY_P(ptrsrc, ptrori)      \
+  do {                                            \
+    if ((Pointer)(ptrsrc) != (Pointer)(ptrori)) { \
+      pfree(ptrsrc);                              \
+    }                                             \
   } while (0)
 
 typedef bytea Mol;
@@ -126,7 +128,7 @@ char *makeMolBlob(CROMol data, int *len);
 CROMol parseMolText(char *data, bool asSmarts, bool warnOnFail, bool asQuery,
                     bool sanitize);
 CROMol parseMolCTAB(char *data, bool keepConformer, bool warnOnFail,
-                    bool asQuery);
+                    bool asQuery, bool sanitize, bool removeHs);
 char *makeMolText(CROMol data, int *len, bool asSmarts, bool cxSmiles,
                   bool isomeric);
 char *makeCtabText(CROMol data, int *len, bool createDepictionIfMissing,
@@ -152,6 +154,7 @@ double MolLogP(CROMol i);
 int MolHBA(CROMol i);
 int MolHBD(CROMol i);
 int MolNumAtoms(CROMol i);
+int MolNumAtomsQMol(CROMol i);
 int MolNumHeavyAtoms(CROMol i);
 int MolNumRotatableBonds(CROMol i);
 int MolNumHeteroatoms(CROMol i);

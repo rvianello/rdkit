@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2001-2021 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2001-2025 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -15,16 +15,16 @@
 #include <GraphMol/Resonance.h>
 #include <GraphMol/MolBundle.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/JointRing.h>
 
 #include "SubstructMatch.h"
 #include "SubstructUtils.h"
+#include "SubstructDetails.h"
+
 #include <GraphMol/GenericGroups/GenericGroups.h>
 #include <boost/smart_ptr.hpp>
 #include <map>
-
-#if BOOST_VERSION == 106400
-#include <boost/serialization/array_wrapper.hpp>
-#endif
+#include <span>
 
 #ifdef RDK_BUILD_THREADSAFE_SSS
 #include <mutex>
@@ -34,9 +34,8 @@
 
 #include "vf2.hpp"
 
-using boost::make_iterator_range;
-
 namespace RDKit {
+
 namespace detail {
 
 namespace {
@@ -57,14 +56,14 @@ bool enhancedStereoIsOK(
   // If the query has stereo groups:
   // * OR only matches AND or OR (not absolute)
   // * AND only matches OR
-  for (auto &&sg : query.getStereoGroups()) {
+  for (const auto &sg : query.getStereoGroups()) {
     if (sg.getGroupType() == StereoGroupType::STEREO_ABSOLUTE) {
       continue;
     }
     // StereoGroup const* matched_mol_group = nullptr;
     const bool is_and = sg.getGroupType() == StereoGroupType::STEREO_AND;
-    for (auto &&a : sg.getAtoms()) {
-      auto mol_group = molStereoGroups.find(q_to_mol[a->getIdx()]);
+    for (const auto a : sg.getAtoms()) {
+      const auto mol_group = molStereoGroups.find(q_to_mol[a->getIdx()]);
       if (mol_group == molStereoGroups.end()) {
         // group matching absolute. not ok.
         return false;
@@ -81,15 +80,15 @@ bool enhancedStereoIsOK(
   // If the mol has stereo groups:
   // * All atoms must either be the same or opposite, you can't mix
   // * Only one stereogroup must cover all matched atoms in the mol stereo group
-  for (auto &&sg : mol.getStereoGroups()) {
+  for (const auto &sg : mol.getStereoGroups()) {
     if (sg.getGroupType() == StereoGroupType::STEREO_ABSOLUTE) {
       continue;
     }
-    bool doesMatch;
+    bool doesMatch = false;
     bool seen = false;
     StereoGroup const *QGroup = nullptr;
 
-    for (auto &&a : sg.getAtoms()) {
+    for (const auto &a : sg.getAtoms()) {
       auto thisDoesMatch = matches.find(a->getIdx());
       if (thisDoesMatch == matches.end()) {
         // not matched
@@ -118,18 +117,11 @@ bool enhancedStereoIsOK(
 
 }  // namespace
 
-typedef std::map<unsigned int, QueryAtom::QUERYATOM_QUERY *> SUBQUERY_MAP;
-
 typedef struct {
   ResonanceMolSupplier &resMolSupplier;
   const ROMol &query;
   const SubstructMatchParameters &params;
 } ResSubstructMatchHelperArgs_;
-
-void MatchSubqueries(const ROMol &mol, QueryAtom::QUERYATOM_QUERY *q,
-                     const SubstructMatchParameters &params,
-                     SUBQUERY_MAP &subqueryMap,
-                     std::vector<RecursiveStructureQuery *> &locked);
 
 bool insertIfNeeded(std::set<MatchVectType> &matches, const MatchVectType &m) {
   bool shouldInsert = true;
@@ -194,18 +186,75 @@ MolMatchFinalCheckFunctor::MolMatchFinalCheckFunctor(
       }
     }
   }
+  d_jointRingAtoms = collectJRConstraints(query);
+}
+
+bool MolMatchFinalCheckFunctor::checkJointRings(
+    const std::span<const std::uint32_t> queryToMolAtomIndices) {
+  auto rInfo = d_mol.getRingInfo();
+  const auto atomRings = [&rInfo,
+                          &queryToMolAtomIndices](unsigned int qAtomIdx) {
+    return rInfo->atomMembers(queryToMolAtomIndices[qAtomIdx]);
+  };  // ring indices of the atom in mol where aAtomIdx would be mapped to
+
+  for (auto &[joint, excluded] : d_jointRingAtoms) {
+    if (joint.empty()) {
+      continue;
+    }
+    // 1. The intersection of rings for all joint atoms must NOT be empty:
+    // $J_i$: $R_i:=\bigcap_{a_j\in A_i}SSR(a_j)$
+    // we can do this with bit-logic => \cap <=> &
+    // 2. The intersetion between the rings of every excluded atom and the
+    // joint rings must BE empty:
+    // $\neg J_i$: \forall a_i \in J_i: $R_i \cap SSR(a_j)=\emptyset$
+
+    // collecting all rings for all jr atoms might be a bit an overhead for
+    // atoms with many rings, therefore, we do it atom wise => test all rings
+    // for one atoms (using the one with the least ring members should be the
+    // most efficent)
+
+    const auto refAtom =
+        std::ranges::min_element(joint, {}, [&atomRings](const auto qAtomIdx) {
+          return atomRings(qAtomIdx).size();
+        });
+
+    bool jointRingExists = false;
+    for (const auto ringIdx : atomRings(*refAtom)) {
+      const auto containsRing = [&atomRings, ringIdx](const auto qAtomIdx) {
+        return std::ranges::binary_search(atomRings(qAtomIdx), ringIdx);
+      };
+
+      if (!std::ranges::all_of(joint, containsRing)) {
+        continue;
+      }
+
+      jointRingExists = true;
+
+      if (std::ranges::any_of(excluded, containsRing)) {
+        return false;
+      }
+    }
+
+    if (!jointRingExists) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool MolMatchFinalCheckFunctor::operator()(const std::uint32_t q_c[],
                                            const std::uint32_t m_c[]) {
-  if (d_params.extraFinalCheck || d_params.useGenericMatchers) {
-    // EFF: we can no-doubt do better than this
-    std::vector<unsigned int> aids(m_c, m_c + d_query.getNumAtoms());
+  if (d_params.extraFinalCheck || d_params.useGenericMatchers ||
+      d_jointRingAtoms.size()) {
+    const std::span<const std::uint32_t> aids(m_c, d_query.getNumAtoms());
     if (d_params.useGenericMatchers &&
         !GenericGroups::genericAtomMatcher(d_mol, d_query, aids)) {
       return false;
     }
     if (d_params.extraFinalCheck && !d_params.extraFinalCheck(d_mol, aids)) {
+      return false;
+    }
+    if (d_jointRingAtoms.size() && !checkJointRings(aids)) {
       return false;
     }
   }
@@ -276,8 +325,8 @@ bool MolMatchFinalCheckFunctor::operator()(const std::uint32_t q_c[],
     mOrder.insert(mOrder.end(), unmatchedNeighbors, -1);
 
     INT_LIST moOrder;
-    for (const auto &bond : make_iterator_range(d_mol.getAtomBonds(mAt))) {
-      int dbidx = d_mol[bond]->getIdx();
+    for (const auto &bond : d_mol.atomBonds(mAt)) {
+      const int dbidx = bond->getIdx();
       if (std::find(mOrder.begin(), mOrder.end(), dbidx) != mOrder.end()) {
         moOrder.push_back(dbidx);
       } else {
@@ -285,7 +334,7 @@ bool MolMatchFinalCheckFunctor::operator()(const std::uint32_t q_c[],
       }
     }
 
-    int mPermCount =
+    const int mPermCount =
         static_cast<int>(countSwapsToInterconvert(moOrder, mOrder));
 
     const bool requireMatch = qPermCount % 2 == mPermCount % 2;
@@ -293,7 +342,7 @@ bool MolMatchFinalCheckFunctor::operator()(const std::uint32_t q_c[],
     const bool matchOK = requireMatch == labelsMatch;
 
     // if this is not part of a stereogroup and doesn't match, return false
-    auto msg = d_molStereoGroups.find(m_c[i]);
+    const auto msg = d_molStereoGroups.find(m_c[i]);
     if (msg == d_molStereoGroups.end()) {
       if (!matchOK) {
         return false;
@@ -451,7 +500,7 @@ void ResSubstructMatchHelper_(const ResSubstructMatchHelperArgs_ &args,
                               unsigned int ei) {
   for (unsigned int i = bi;
        (matches->size() < args.params.maxMatches) && (i < ei); ++i) {
-    ROMol *mol = args.resMolSupplier[i];
+    std::unique_ptr<ROMol> mol{args.resMolSupplier[i]};
     std::vector<MatchVectType> matchesTmp =
         SubstructMatch(*mol, args.query, args.params);
     for (const auto &match : matchesTmp) {
@@ -459,26 +508,44 @@ void ResSubstructMatchHelper_(const ResSubstructMatchHelperArgs_ &args,
         break;
       }
     }
-    delete mol;
   }
 };
 
-struct RecursiveLocker {
-  std::vector<RecursiveStructureQuery *> locked;
-  RecursiveLocker(const ROMol &query, const bool recursionPossible) {
-    if (recursionPossible) {
-      locked.reserve(query.getNumAtoms());
-    }
+std::vector<RecursiveStructureQuery *> locked;
+RecursiveLocker::RecursiveLocker(const size_t numAtoms,
+                                 const bool recursionPossible) {
+  if (recursionPossible) {
+    locked.reserve(numAtoms);
   }
+}
 
-  ~RecursiveLocker() {
-    for (auto v : locked) {
+RecursiveLocker::~RecursiveLocker() {
+  for (auto v : locked) {
+    if (df_clearOnDestruct) {
       v->clear();
-#ifdef RDK_BUILD_THREADSAFE_SSS
-      v->d_mutex.unlock();
-#endif
     }
+#ifdef RDK_BUILD_THREADSAFE_SSS
+    v->d_mutex.unlock();
+#endif
   }
+}
+
+// A minimal container which satisfies the vf2_all() output-sequence interface
+// but only counts matches instead of storing them.
+struct MatchCounter {
+  using value_type = ssPairType;
+
+  void clear() { d_count = 0; }
+  void resize(size_t) { d_count = 0; }
+  void reserve(size_t) {}
+
+  bool empty() const { return d_count == 0; }
+  size_t size() const { return d_count; }
+
+  void push_back(const value_type &) { ++d_count; }
+
+ private:
+  size_t d_count = 0;
 };
 }  // namespace detail
 
@@ -489,11 +556,13 @@ std::vector<MatchVectType> SubstructMatch(
     const ROMol &mol, const ROMol &query,
     const SubstructMatchParameters &params) {
   std::vector<MatchVectType> matches;
-  if (!mol.getNumAtoms() || !query.getNumAtoms()) {
+  const auto &mNumAtoms = mol.getNumAtoms();
+  const auto &qNumAtoms = query.getNumAtoms();
+  if (!mNumAtoms || !qNumAtoms || qNumAtoms > mNumAtoms) {
     return matches;
   }
 
-  detail::RecursiveLocker locker(query, params.recursionPossible);
+  detail::RecursiveLocker locker(query.getNumAtoms(), params.recursionPossible);
 
   if (params.recursionPossible) {
     detail::SUBQUERY_MAP subqueryMap;
@@ -516,7 +585,7 @@ std::vector<MatchVectType> SubstructMatch(
       boost::vf2_all(query.getTopology(), mol.getTopology(), atomLabeler,
                      bondLabeler, matchChecker, pms, params.maxMatches);
   if (found) {
-    unsigned int nQueryAtoms = query.getNumAtoms();
+    const unsigned int nQueryAtoms = query.getNumAtoms();
     matches.reserve(pms.size());
     MatchVectType matchVect(nQueryAtoms);
     for (const auto &pairs : pms) {
@@ -529,11 +598,39 @@ std::vector<MatchVectType> SubstructMatch(
   return matches;
 }
 
+unsigned int SubstructMatchCount(const ROMol &mol, const ROMol &query,
+                                 const SubstructMatchParameters &params) {
+  if (!mol.getNumAtoms() || !query.getNumAtoms()) {
+    return 0;
+  }
+
+  detail::RecursiveLocker locker(query.getNumAtoms(), params.recursionPossible);
+
+  if (params.recursionPossible) {
+    detail::SUBQUERY_MAP subqueryMap;
+    for (const auto atom : query.atoms()) {
+      if (atom->hasQuery()) {
+        detail::MatchSubqueries(mol, atom->getQuery(), params, subqueryMap,
+                                locker.locked);
+      }
+    }
+  }
+
+  detail::AtomLabelFunctor atomLabeler(query, mol, params);
+  detail::BondLabelFunctor bondLabeler(query, mol, params);
+  MolMatchFinalCheckFunctor matchChecker(query, mol, params);
+
+  detail::MatchCounter counter;
+  boost::vf2_all(query.getTopology(), mol.getTopology(), atomLabeler,
+                 bondLabeler, matchChecker, counter, params.maxMatches);
+  return static_cast<unsigned int>(counter.size());
+}
+
 std::vector<MatchVectType> SubstructMatch(
     const MolBundle &bundle, const ROMol &query,
     const SubstructMatchParameters &params) {
   std::vector<MatchVectType> res;
-  for (unsigned int i = 0; i < bundle.size() && !res.size(); ++i) {
+  for (unsigned int i = 0; i < bundle.size() && res.empty(); ++i) {
     res = SubstructMatch(*bundle[i], query, params);
   }
   return res;
@@ -543,7 +640,7 @@ std::vector<MatchVectType> SubstructMatch(
     const ROMol &mol, const MolBundle &query,
     const SubstructMatchParameters &params) {
   std::vector<MatchVectType> res;
-  for (unsigned int i = 0; i < query.size() && !res.size(); ++i) {
+  for (unsigned int i = 0; i < query.size() && res.empty(); ++i) {
     res = SubstructMatch(mol, *query[i], params);
   }
   return res;
@@ -553,8 +650,8 @@ std::vector<MatchVectType> SubstructMatch(
     const MolBundle &mol, const MolBundle &query,
     const SubstructMatchParameters &params) {
   std::vector<MatchVectType> res;
-  for (unsigned int i = 0; i < mol.size() && !res.size(); ++i) {
-    for (unsigned int j = 0; j < query.size() && !res.size(); ++j) {
+  for (unsigned int i = 0; i < mol.size() && res.empty(); ++i) {
+    for (unsigned int j = 0; j < query.size() && res.empty(); ++j) {
       res = SubstructMatch(*mol[i], *query[j], params);
     }
   }
@@ -580,19 +677,19 @@ std::vector<MatchVectType> SubstructMatch(
 #ifdef RDK_BUILD_THREADSAFE_SSS
   else {
     std::vector<std::future<void>> tg;
-    std::vector<std::set<MatchVectType> *> matchesThread(nt);
+    std::vector<std::unique_ptr<std::set<MatchVectType>>> matchesThread(nt);
     unsigned int ei = 0;
     double dpt =
         static_cast<double>(resMolSupplier.length()) / static_cast<double>(nt);
     double dc = 0.0;
     for (unsigned int ti = 0; ti < nt; ++ti) {
-      matchesThread[ti] = new std::set<MatchVectType>();
+      matchesThread[ti] = std::make_unique<std::set<MatchVectType>>();
       unsigned int bi = ei;
       dc += dpt;
       ei = static_cast<unsigned int>(floor(dc));
       tg.emplace_back(std::async(std::launch::async,
                                  detail::ResSubstructMatchHelper_, args,
-                                 matchesThread[ti], bi, ei));
+                                 matchesThread[ti].get(), bi, ei));
     }
     for (auto &fut : tg) {
       fut.get();
@@ -604,7 +701,6 @@ std::vector<MatchVectType> SubstructMatch(
           break;
         }
       }
-      delete matchesThread[ti];
     }
   }
 #endif
@@ -673,8 +769,6 @@ void MatchSubqueries(const ROMol &mol, QueryAtom::QUERYATOM_QUERY *query,
                      SUBQUERY_MAP &subqueryMap,
                      std::vector<RecursiveStructureQuery *> &locked) {
   PRECONDITION(query, "bad query");
-  // std::cout << "*-*-* MS: " << query << std::endl;
-  // std::cout << "\t\t" << typeid(*query).name() << std::endl;
   if (query->getDescription() == "RecursiveStructure") {
     auto *rsq = (RecursiveStructureQuery *)query;
 #ifdef RDK_BUILD_THREADSAFE_SSS
@@ -682,6 +776,7 @@ void MatchSubqueries(const ROMol &mol, QueryAtom::QUERYATOM_QUERY *query,
 #endif
     locked.push_back(rsq);
     rsq->clear();
+    rsq->setInitialized(true);
     bool matchDone = false;
     if (rsq->getSerialNumber() &&
         subqueryMap.find(rsq->getSerialNumber()) != subqueryMap.end()) {
@@ -694,8 +789,6 @@ void MatchSubqueries(const ROMol &mol, QueryAtom::QUERYATOM_QUERY *query,
            ++setIter) {
         rsq->insert(*setIter);
       }
-      // std::cerr<<" copying results for query serial number:
-      // "<<rsq->getSerialNumber()<<std::endl;
     }
 
     if (!matchDone) {
@@ -713,13 +806,8 @@ void MatchSubqueries(const ROMol &mol, QueryAtom::QUERYATOM_QUERY *query,
       }
       if (rsq->getSerialNumber()) {
         subqueryMap[rsq->getSerialNumber()] = query;
-        // std::cerr << " storing results for query serial number: "
-        //           << rsq->getSerialNumber() << " " << rsq->size() <<
-        //           std::endl;
       }
     }
-  } else {
-    // std::cout << "\tmsq1: ";
   }
 
   // now recurse over our children (these things can be nested)
@@ -727,8 +815,23 @@ void MatchSubqueries(const ROMol &mol, QueryAtom::QUERYATOM_QUERY *query,
        ++childIt) {
     MatchSubqueries(mol, childIt->get(), params, subqueryMap, locked);
   }
-  // std::cout << "<<- back " << (int)query << std::endl;
 }
 
 }  // end of namespace detail
+
+bool AtomCoordsMatchFunctor::operator()(const Atom &queryAtom,
+                                        const Atom &targetAtom) const {
+  if (!queryAtom.getOwningMol().getNumConformers() ||
+      !targetAtom.getOwningMol().getNumConformers()) {
+    return false;
+  }
+  const auto &queryPos = queryAtom.getOwningMol()
+                             .getConformer(d_queryConfId)
+                             .getAtomPos(queryAtom.getIdx());
+  const auto &targetPos = targetAtom.getOwningMol()
+                              .getConformer(d_refConfId)
+                              .getAtomPos(targetAtom.getIdx());
+  return (queryPos - targetPos).lengthSq() <= d_tol2;
+};
+
 }  // namespace RDKit

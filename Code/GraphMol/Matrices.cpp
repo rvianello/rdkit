@@ -1,4 +1,3 @@
-// $Id$
 //
 //  Copyright (C) 2003-2008 Greg Landrum and Rational Discovery LLC
 //
@@ -300,6 +299,17 @@ double *getAdjacencyMatrix(const ROMol &mol, bool useBO, int emptyVal,
   if (useBO) {
     propName += "BO";
   }
+  if (emptyVal != 0) {
+    propName += "_emptyVal" + std::to_string(emptyVal);
+  }
+  if (bondsToUse) {
+    // boost::to_string writes exactly one '0' or '1' per bit, size()
+    // characters in all, so the key is canonical: bitsets with the same
+    // size and bits share a key, and any other two bitsets do not.
+    std::string bondBits;
+    boost::to_string(*bondsToUse, bondBits);
+    propName += "_bonds" + bondBits;
+  }
   if (!force && mol.hasProp(propName)) {
     mol.getProp(propName, sptr);
     return sptr.get();
@@ -307,25 +317,24 @@ double *getAdjacencyMatrix(const ROMol &mol, bool useBO, int emptyVal,
 
   int nAts = mol.getNumAtoms();
   auto *res = new double[nAts * nAts];
-  memset(static_cast<void *>(res), emptyVal, nAts * nAts * sizeof(double));
+  std::fill(res, res + nAts * nAts, static_cast<double>(emptyVal));
 
-  for (ROMol::ConstBondIterator bondIt = mol.beginBonds();
-       bondIt != mol.endBonds(); bondIt++) {
-    if (bondsToUse && !(*bondsToUse)[(*bondIt)->getIdx()]) {
+  for (const auto bond : mol.bonds()) {
+    if (bondsToUse && !(*bondsToUse)[bond->getIdx()]) {
       continue;
     }
     if (!useBO) {
-      int beg = (*bondIt)->getBeginAtomIdx();
-      int end = (*bondIt)->getEndAtomIdx();
+      int beg = bond->getBeginAtomIdx();
+      int end = bond->getEndAtomIdx();
       res[beg * nAts + end] = 1;
       res[end * nAts + beg] = 1;
     } else {
-      int begIdx = (*bondIt)->getBeginAtomIdx();
-      int endIdx = (*bondIt)->getEndAtomIdx();
+      int begIdx = bond->getBeginAtomIdx();
+      int endIdx = bond->getEndAtomIdx();
       Atom const *beg = mol.getAtomWithIdx(begIdx);
       Atom const *end = mol.getAtomWithIdx(endIdx);
-      res[begIdx * nAts + endIdx] = (*bondIt)->getValenceContrib(beg);
-      res[endIdx * nAts + begIdx] = (*bondIt)->getValenceContrib(end);
+      res[begIdx * nAts + endIdx] = bond->getValenceContrib(beg);
+      res[endIdx * nAts + begIdx] = bond->getValenceContrib(end);
     }
   }
   sptr.reset(res);

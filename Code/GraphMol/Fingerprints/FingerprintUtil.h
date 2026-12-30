@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2018 Boran Adas, Google Summer of Code
+//  Copyright (C) 2018-2026 Boran Adas and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -20,6 +20,7 @@
 #include <vector>
 #include <map>
 #include <DataStructs/ExplicitBitVect.h>
+#include <boost/dynamic_bitset.hpp>
 
 #include <GraphMol/Subgraphs/Subgraphs.h>
 
@@ -113,13 +114,17 @@ RDKIT_FINGERPRINTS_EXPORT void getConnectivityInvariants(
     bool includeRingMembership = true);
 const std::string morganConnectivityInvariantVersion = "1.0.0";
 
+//! the most patterns getFeatureInvariants() takes: one per bit of the 32-bit
+//! invariant
+constexpr unsigned int maxFeatureInvariantPatterns = 32;
+
 //! returns the feature invariants for a molecule
 /*!
 
   \param mol:    the molecule to be considered
   \param invars : used to return the results
   \param patterns: if provided should contain the queries used to assign
-  atom-types.
+  atom-types, at most maxFeatureInvariantPatterns of them, none of them null.
                    if not provided, feature definitions adapted from reference:
                    Gobbi and Poppinger, Biotech. Bioeng. _61_ 47-54 (1998)
                    will be used for Donor, Acceptor, Aromatic, Halogen, Basic,
@@ -128,7 +133,7 @@ const std::string morganConnectivityInvariantVersion = "1.0.0";
 */
 RDKIT_FINGERPRINTS_EXPORT void getFeatureInvariants(
     const ROMol &mol, std::vector<std::uint32_t> &invars,
-    std::vector<const ROMol *> *patterns = nullptr);
+    const std::vector<const ROMol *> *patterns = nullptr);
 const std::string morganFeatureInvariantVersion = "0.1.0";
 
 }  // namespace MorganFingerprints
@@ -141,7 +146,8 @@ RDKIT_FINGERPRINTS_EXPORT void buildDefaultRDKitFingerprintAtomInvariants(
 RDKIT_FINGERPRINTS_EXPORT void enumerateAllPaths(
     const ROMol &mol, std::map<int, std::list<std::vector<int>>> &allPaths,
     const std::vector<std::uint32_t> *fromAtoms, bool branchedPaths, bool useHs,
-    unsigned int minPath, unsigned int maxPath);
+    unsigned int minPath, unsigned int maxPath,
+    boost::dynamic_bitset<> *ignoreAtoms = nullptr);
 
 RDKIT_FINGERPRINTS_EXPORT void identifyQueryBonds(
     const ROMol &mol, std::vector<const Bond *> &bondCache,

@@ -22,6 +22,9 @@
 #include <Query/Query.h>
 #include <DataStructs/BitVects.h>
 #include <DataStructs/BitOps.h>
+#include <functional>
+
+#include <limits>
 
 #ifdef RDK_BUILD_THREADSAFE_SSS
 #include <mutex>
@@ -307,20 +310,50 @@ static inline int queryBondMinRingSize(Bond const *bond) {
 };
 
 static inline int queryAtomRingBondCount(Atom const *at) {
-  // EFF: cache this result
+  const auto &mol = at->getOwningMol();
   int res = 0;
-  ROMol::OBOND_ITER_PAIR atomBonds = at->getOwningMol().getAtomBonds(at);
-  while (atomBonds.first != atomBonds.second) {
-    unsigned int bondIdx =
-        at->getOwningMol().getTopology()[*atomBonds.first]->getIdx();
-    if (at->getOwningMol().getRingInfo()->numBondRings(bondIdx)) {
+  for (const auto bond : mol.atomBonds(at)) {
+    if (mol.getRingInfo()->numBondRings(bond->getIdx())) {
       res++;
     }
-    ++atomBonds.first;
   }
   return res;
 }
 
+static inline int queryAtomIsInRingOfSize(Atom const *at, int tgt) {
+  if (at->getOwningMol().getRingInfo()->isAtomInRingOfSize(at->getIdx(), tgt)) {
+    return tgt;
+  } else {
+    return 0;
+  }
+};
+//! returns the size of an SSSR ring the atom is in that's within the specified
+//! range, or a value outside the range if there are no rings with a size in the
+//!   range. passing -1 for a bound leaves the range without a limit in that
+//!   direction
+//! always returns a value outside the range for atoms that are not in a ring
+static inline int queryAtomIsInRingOfSize(Atom const *at, int lower, int upper,
+                                          bool lowerOpen = false,
+                                          bool upperOpen = false) {
+  const auto ri = at->getOwningMol().getRingInfo();
+  const auto atomRings = ri->atomRings();
+  for (const auto ringIdx : ri->atomMembers(at->getIdx())) {
+    const auto ringSize = static_cast<int>(atomRings[ringIdx].size());
+    if ((ringSize > lower || (ringSize == lower && !lowerOpen)) &&
+        (upper < 0 ||
+         (ringSize < upper || (ringSize == upper && !upperOpen)))) {
+      return ringSize;
+    }
+  }
+  // we didn't find it, return a result that's not in the acceptable range:
+  if (lower > -1) {
+    return -1;
+  } else if (upper > -1) {
+    return std::numeric_limits<int>::max();
+  } else {
+    return 0;
+  }
+};
 template <int tgt>
 int queryAtomIsInRingOfSize(Atom const *at) {
   if (at->getOwningMol().getRingInfo()->isAtomInRingOfSize(at->getIdx(), tgt)) {
@@ -340,7 +373,7 @@ int queryBondIsInRingOfSize(Bond const *bond) {
 };
 
 template <class T>
-T *makeAtomSimpleQuery(int what, int func(Atom const *),
+T *makeAtomSimpleQuery(int what, std::function<int(Atom const *)> func,
                        const std::string &description = "Atom Simple") {
   T *res = new T;
   res->setVal(what);
@@ -351,7 +384,8 @@ T *makeAtomSimpleQuery(int what, int func(Atom const *),
 
 static inline ATOM_RANGE_QUERY *makeAtomRangeQuery(
     int lower, int upper, bool lowerOpen, bool upperOpen,
-    int func(Atom const *), const std::string &description = "Atom Range") {
+    std::function<int(Atom const *)> func,
+    const std::string &description = "Atom Range") {
   ATOM_RANGE_QUERY *res = new ATOM_RANGE_QUERY(lower, upper);
   res->setDataFunc(func);
   res->setDescription(description);
@@ -560,7 +594,13 @@ T *makeAtomInNRingsQuery(int what, const std::string &descr) {
 RDKIT_GRAPHMOL_EXPORT ATOM_EQUALS_QUERY *makeAtomInNRingsQuery(int what);
 
 //! returns a Query for matching atoms in rings of a particular size
+template <class T>
+T *makeAtomInRingOfSizeQuery(int tgt, const std::string &descr);
+//! \overload
 RDKIT_GRAPHMOL_EXPORT ATOM_EQUALS_QUERY *makeAtomInRingOfSizeQuery(int tgt);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT ATOM_RANGE_QUERY *makeAtomInRingOfSizeQuery(
+    int lower, int upper, bool lowerOpen = false, bool upperOpen = false);
 
 //! returns a Query for matching an atom's minimum ring size
 template <class T>
@@ -666,6 +706,27 @@ RDKIT_GRAPHMOL_EXPORT ATOM_EQUALS_QUERY *makeAtomIsBridgeheadQuery();
 //! returns a Query for matching bond orders
 RDKIT_GRAPHMOL_EXPORT BOND_EQUALS_QUERY *makeBondOrderEqualsQuery(
     Bond::BondType what);
+
+template <class T>
+T *makeBondSimpleQuery(int what, std::function<int(Bond const *)> func,
+                       const std::string &description = "Bond Simple") {
+  T *res = new T;
+  res->setVal(what);
+  res->setDataFunc(func);
+  res->setDescription(description);
+  return res;
+}
+
+static inline BOND_RANGE_QUERY *makeBondRangeQuery(
+    int lower, int upper, bool lowerOpen, bool upperOpen,
+    std::function<int(Bond const *)> func,
+    const std::string &description = "Bond Range") {
+  BOND_RANGE_QUERY *res = new BOND_RANGE_QUERY(lower, upper);
+  res->setDataFunc(func);
+  res->setDescription(description);
+  res->setEndsOpen(lowerOpen, upperOpen);
+  return res;
+}
 //! returns a Query for unspecified SMARTS bonds
 RDKIT_GRAPHMOL_EXPORT BOND_EQUALS_QUERY *makeSingleOrAromaticBondQuery();
 //! returns a Query for double|aromatic bonds
@@ -793,9 +854,12 @@ class RDKIT_GRAPHMOL_EXPORT RecursiveStructureQuery
     res->setNegation(getNegation());
     res->d_description = d_description;
     res->d_serialNumber = d_serialNumber;
+    res->df_initialized = df_initialized;
     return res;
   }
   unsigned int getSerialNumber() const { return d_serialNumber; }
+  void setInitialized(bool initialized) { df_initialized = initialized; }
+  bool getInitialized() const { return df_initialized; }
 
 #ifdef RDK_BUILD_THREADSAFE_SSS
   std::mutex d_mutex;
@@ -803,6 +867,7 @@ class RDKIT_GRAPHMOL_EXPORT RecursiveStructureQuery
  private:
   boost::shared_ptr<const ROMol> dp_queryMol;
   unsigned int d_serialNumber{0};
+  bool df_initialized{false};
 };
 
 template <typename T>
@@ -1158,6 +1223,135 @@ inline bool hasComplexBondTypeQuery(const Bond &bond) {
   return hasComplexBondTypeQuery(*bond.getQuery());
 }
 
+RDKIT_GRAPHMOL_EXPORT bool isMetal(const Atom &atom);
+
+template <typename EqQuery>
+bool localMatch(EqQuery const *q1, EqQuery const *q2) {
+  if (q1->getNegation() == q2->getNegation()) {
+    return q1->getVal() == q2->getVal();
+  } else {
+    return q1->getVal() != q2->getVal();
+  }
+}
+
+namespace detail {
+enum class RangeQueryType : std::uint8_t {
+  EQUAL,
+  LESS,
+  GREATER,
+  RANGE
+};
+
+inline RangeQueryType parseRangeQueryType(std::string &descr) {
+  if (descr.starts_with("range_")) {
+    descr = descr.substr(6);
+    return RangeQueryType::RANGE;
+  } else if (descr.starts_with("less_")) {
+    descr = descr.substr(5);
+    return RangeQueryType::LESS;
+  } else if (descr.starts_with("greater_")) {
+    descr = descr.substr(8);
+    return RangeQueryType::GREATER;
+  }
+  return RangeQueryType::EQUAL;
+}
+}  // namespace detail
+
+template <typename Traits>
+bool queriesMatch(typename Traits::BaseQuery const *q1,
+                  typename Traits::BaseQuery const *q2) {
+  PRECONDITION(q1, "no q1");
+  PRECONDITION(q2, "no q2");
+
+  bool res = false;
+  std::string d1 = q1->getDescription();
+  std::string d2 = q2->getDescription();
+  if (d1 == Traits::NullDesc || d2 == Traits::NullDesc) {
+    res = true;
+  } else if (d1 == Traits::OrDesc) {
+    for (auto iter1 = q1->beginChildren(); iter1 != q1->endChildren();
+         ++iter1) {
+      if (d2 == Traits::OrDesc) {
+        for (auto iter2 = q2->beginChildren(); iter2 != q2->endChildren();
+             ++iter2) {
+          if (queriesMatch<Traits>(iter1->get(), iter2->get())) {
+            res = true;
+            break;
+          }
+        }
+      } else {
+        if (queriesMatch<Traits>(iter1->get(), q2)) {
+          res = true;
+        }
+      }
+      if (res) {
+        break;
+      }
+    }
+  } else if (d1 == Traits::AndDesc) {
+    res = true;
+    for (auto iter1 = q1->beginChildren(); iter1 != q1->endChildren();
+         ++iter1) {
+      bool matched = false;
+      if (d2 == Traits::AndDesc) {
+        for (auto iter2 = q2->beginChildren(); iter2 != q2->endChildren();
+             ++iter2) {
+          if (queriesMatch<Traits>(iter1->get(), iter2->get())) {
+            matched = true;
+            break;
+          }
+        }
+      } else {
+        matched = queriesMatch<Traits>(iter1->get(), q2);
+      }
+      if (!matched) {
+        res = false;
+        break;
+      }
+    }
+  } else if (d2 == Traits::OrDesc) {
+    for (auto iter2 = q2->beginChildren(); iter2 != q2->endChildren();
+         ++iter2) {
+      if (queriesMatch<Traits>(q1, iter2->get())) {
+        res = true;
+        break;
+      }
+    }
+  } else if (d2 == Traits::AndDesc) {
+    res = true;
+    for (auto iter2 = q2->beginChildren(); iter2 != q2->endChildren();
+         ++iter2) {
+      if (!queriesMatch<Traits>(q1, iter2->get())) {
+        res = false;
+        break;
+      }
+    }
+  } else if (d1 == d2 && Traits::isEqualityQuery(d1)) {
+    res = localMatch<typename Traits::EqQuery>(
+        dynamic_cast<typename Traits::EqQuery const *>(q1),
+        dynamic_cast<typename Traits::EqQuery const *>(q2));
+  } else {
+    std::string bd1 = d1;
+    std::string bd2 = d2;
+    detail::parseRangeQueryType(bd1);
+    detail::parseRangeQueryType(bd2);
+    if (bd1 == bd2 && Traits::isEqualityQuery(bd1)) {
+      auto *e1 = dynamic_cast<const typename Traits::EqQuery *>(q1);
+      auto *e2 = dynamic_cast<const typename Traits::EqQuery *>(q2);
+      if (e1 && e2) {
+        res = localMatch<typename Traits::EqQuery>(e1, e2);
+      } else {
+        auto *r1 = dynamic_cast<const typename Traits::RangeQuery *>(q1);
+        auto *r2 = dynamic_cast<const typename Traits::RangeQuery *>(q2);
+        if (r1 && r2) {
+          res = (r1->getLower() == r2->getLower() &&
+                 r1->getUpper() == r2->getUpper());
+        }
+      }
+    }
+  }
+  return res;
+}
 }  // namespace QueryOps
 }  // namespace RDKit
 #endif

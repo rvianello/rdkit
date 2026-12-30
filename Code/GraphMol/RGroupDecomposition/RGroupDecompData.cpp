@@ -20,7 +20,7 @@
 
 namespace RDKit {
 
-RGroupDecompData::RGroupDecompData(const RWMol &inputCore,
+RGroupDecompData::RGroupDecompData(const ROMol &inputCore,
                                    RGroupDecompositionParameters inputParams)
     : params(std::move(inputParams)) {
   addInputCore(inputCore);
@@ -460,9 +460,7 @@ void RGroupDecompData::relabelRGroup(RGroupData &rgroup,
   std::vector<std::pair<Atom *, Atom *>> atomsToAdd;  // adds -R if necessary
   std::map<int, int> rLabelCoreIndexToAtomicWt;
 
-  for (RWMol::AtomIterator atIt = mol.beginAtoms(); atIt != mol.endAtoms();
-       ++atIt) {
-    Atom *atom = *atIt;
+  for (auto atom : mol.atoms()) {
     if (atom->hasProp(SIDECHAIN_RLABELS)) {
       atom->setIsotope(0);
       const std::vector<int> &rlabels =
@@ -499,8 +497,8 @@ void RGroupDecompData::relabelRGroup(RGroupData &rgroup,
   addAtoms(mol, atomsToAdd);
 
   if (params.removeHydrogensPostMatch) {
-    RDLog::LogStateSetter blocker;
     MolOps::RemoveHsParameters rhp;
+    rhp.showWarnings = false;
     bool sanitize = false;
     MolOps::removeHs(mol, rhp, sanitize);
   }

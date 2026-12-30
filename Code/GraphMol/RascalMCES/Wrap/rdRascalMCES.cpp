@@ -99,7 +99,7 @@ python::list findMCESWrapper(const ROMol &mol1, const ROMol &mol2,
 
 std::vector<std::shared_ptr<ROMol>> extractMols(python::object mols) {
   std::vector<std::shared_ptr<ROMol>> cmols;
-  unsigned int nElems = python::extract<unsigned int>(mols.attr("__len__")());
+  unsigned int nElems = python::len(mols);
   cmols.resize(nElems);
   for (unsigned int i = 0; i < nElems; ++i) {
     if (!mols[i]) {
@@ -168,14 +168,24 @@ BOOST_PYTHON_MODULE(rdRascalMCES) {
       .def_readwrite(
           "singleLargestFrag",
           &RDKit::RascalMCES::RascalOptions::singleLargestFrag,
-          "Return the just single largest fragment of the MCES.  This is equivalent to running with allBestMCEs=True, finding the result with the largest largestFragmentSize, and calling its largestFragmentOnly method.")
+          "Return the just single largest fragment of the MCES. It is"
+          " equivalent to running with allBestMCEs=True, finding the result"
+          " with the largest largestFragmentSize, and calling its"
+          " largestFragmentOnly method.  This option may not produce the largest"
+          " possible single fragment that the molecules have in common. If you"
+          " definitely want that you may be better off using rdFMCS.")
       .def_readwrite(
           "completeAromaticRings",
           &RDKit::RascalMCES::RascalOptions::completeAromaticRings,
           "If True (default), partial aromatic rings won't be returned.")
-      .def_readwrite("ringMatchesRingOnly",
-                     &RDKit::RascalMCES::RascalOptions::ringMatchesRingOnly,
-                     "If True (default), ring bonds won't match ring bonds.")
+      .def_readwrite(
+          "ringMatchesRingOnly",
+          &RDKit::RascalMCES::RascalOptions::ringMatchesRingOnly,
+          "If True (default is False), ring bonds won't match non-ring bonds.")
+      .def_readwrite(
+          "completeSmallestRings",
+          &RDKit::RascalMCES::RascalOptions::completeSmallestRings,
+          "If True (default is False), only complete rings present in both input molecule's RingInfo will be returned. Implies completeAromaticRings and ringMatchesRingOnly.")
       .def_readwrite(
           "exactConnectionsMatch",
           &RDKit::RascalMCES::RascalOptions::exactConnectionsMatch,
@@ -192,6 +202,11 @@ BOOST_PYTHON_MODULE(rdRascalMCES) {
       .def_readwrite(
           "allBestMCESs", &RDKit::RascalMCES::RascalOptions::allBestMCESs,
           "If True, reports all MCESs found of the same maximum size.  Default False means just report the first found.")
+      .def_readwrite(
+          "maxBestMCESs", &RDKit::RascalMCES::RascalOptions::maxBestMCESs,
+          "Some pathological cases produce huge numbers of equivalent solutions that can crash"
+          " the program due to memory depletion.  This caps the number of such solutions to prevent"
+          " this happening.  Default=10000.")
       .def_readwrite(
           "returnEmptyMCES", &RDKit::RascalMCES::RascalOptions::returnEmptyMCES,
           "If the estimated similarity between the 2 molecules doesn't meet the similarityThreshold, no results are returned.  If you want to know what the"
@@ -229,7 +244,8 @@ BOOST_PYTHON_MODULE(rdRascalMCES) {
                      " is > 0, it will over-ride the"
                      " similarityThreshold."
                      "  Note that this refers to the"
-                     " minimum number of BONDS in the MCES. Default=0.");
+                     " minimum number of BONDS in the MCES. Default=0.")
+      .def("__setattr__", &safeSetattr);
 
   docString =
       "Find one or more MCESs between the 2 molecules given.  Returns a list of "
@@ -275,7 +291,8 @@ BOOST_PYTHON_MODULE(rdRascalMCES) {
       .def_readwrite(
           "clusterMergeSim",
           &RDKit::RascalMCES::RascalClusterOptions::clusterMergeSim,
-          "Two clusters are merged if the fraction of molecules they have in common is greater than this.  Default=0.6.");
+          "Two clusters are merged if the fraction of molecules they have in common is greater than this.  Default=0.6.")
+      .def("__setattr__", &safeSetattr);
 
   docString =
       "Use the RASCAL MCES similarity metric to do fuzzy clustering.  Returns a list of lists "

@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2020-2021 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2020-2025 Greg Landrum and other RDKit contributors
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
 //  The contents are covered by the terms of the BSD license
@@ -14,6 +14,7 @@
 #include <streambuf>
 
 #include "RDGeneral/test.h"
+#include <GraphMol/test_fixtures.h>
 #include <catch2/catch_all.hpp>
 #include <RDGeneral/Invariant.h>
 #include <GraphMol/RDKitBase.h>
@@ -31,6 +32,7 @@
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <GraphMol/FileParsers/MolWriters.h>
 #include <GraphMol/MonomerInfo.h>
+#include <GraphMol/Depictor/RDDepictor.h>
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/FileParseException.h>
 #include <boost/algorithm/string.hpp>
@@ -491,12 +493,12 @@ M  END
     0.1342    0.5348    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
     0.5467   -0.1796    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
    -0.6907    0.5348    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
-  1  2  2  0
-  2  3  1  0
-  3  4  2  0
-  4  5  1  0
-  5  6  2  0
-  6  1  1  0
+  1  2  1  0
+  2  3  2  0
+  3  4  1  0
+  4  5  2  0
+  5  6  1  0
+  6  1  2  0
   6  8  1  0
   7  8  1  0
   8  9  1  0
@@ -590,12 +592,12 @@ M  END
     0.1342    0.5348    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
     0.5467   -0.1796    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
    -0.6907    0.5348    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
-  1  2  2  0
-  2  3  1  0
-  3  4  2  0
-  4  5  1  0
-  5  6  2  0
-  6  1  1  0
+  1  2  1  0
+  2  3  2  0
+  3  4  1  0
+  4  5  2  0
+  5  6  1  0
+  6  1  2  0
   6  8  1  0
   7  8  1  0
   8  9  1  0
@@ -1838,6 +1840,8 @@ GASTEIGER
     CHECK(mol->getNumAtoms() == 2);
   }
   SECTION("_mol2 failure") {
+    // this one checks that the C-Na bond is not automatically converted
+    // to dative when parsing Mol2 files
     auto mol = R"DATA(@<TRIPOS>MOLECULE
 UNK
 6 5 0 0 0
@@ -2196,7 +2200,7 @@ M  V30 1 C -22.5833 11.0833 0 0 EXACHG=1
 M  V30 2 C -21.2497 11.8533 0 0 INVRET=2
 M  V30 3 C -23.917 11.8533 0 0 ATTCHORD=3
 M  V30 4 C -25.2507 11.0833 0 0 CLASS=foo
-M  V30 5 C -26.5844 11.8533 0 0 SEQID=4
+M  V30 5 C -26.5844 11.8533 0 0 SEQID=4 SEQNAME=foo1
 M  V30 END ATOM
 M  V30 BEGIN BOND
 M  V30 1 1 1 2
@@ -2218,12 +2222,15 @@ M  END
               common_properties::molAtomClass) == "foo");
     CHECK(mol->getAtomWithIdx(4)->getProp<int>(
               common_properties::molAtomSeqId) == 4);
+    CHECK(mol->getAtomWithIdx(4)->getProp<std::string>(
+              common_properties::molAtomSeqName) == "foo1");
     auto molb = MolToV3KMolBlock(*mol);
     CHECK(molb.find("EXACHG=1") != std::string::npos);
     CHECK(molb.find("INVRET=2") != std::string::npos);
     CHECK(molb.find("ATTCHORD=3") != std::string::npos);
     CHECK(molb.find("CLASS=foo") != std::string::npos);
     CHECK(molb.find("SEQID=4") != std::string::npos);
+    CHECK(molb.find("SEQNAME=foo1") != std::string::npos);
   }
   SECTION("SUBST") {
     auto mol = R"CTAB(test
@@ -2749,6 +2756,216 @@ TEST_CASE("write molecule to PNG", "[writer][PNG]") {
     REQUIRE(mol);
     CHECK(mol->getNumAtoms() == 29);
     CHECK(mol->getNumConformers() == 1);
+  }
+  SECTION("use PKL") {
+    std::string fname =
+        rdbase +
+        "/Code/GraphMol/FileParsers/test_data/colchicine.no_metadata.png";
+    auto colchicine =
+        "COc1cc2c(c(OC)c1OC)-c1ccc(OC)c(=O)cc1[C@@H](NC(C)=O)CC2"_smiles;
+    REQUIRE(colchicine);
+    RDDepict::compute2DCoords(*colchicine);
+    CHECK(colchicine->getNumConformers() == 1);
+    static const std::string propertyName("property");
+    static const std::string propertyValue("value");
+    colchicine->setProp<std::string>(propertyName, propertyValue);
+    PNGMetadataParams params;
+    params.includePkl = true;
+    params.includeSmiles = false;
+    params.includeMol = false;
+    {
+      std::ifstream strm(fname, std::ios::in | std::ios::binary);
+      params.propertyFlags = PicklerOps::PropertyPickleOptions::NoProps;
+      auto pngString = addMolToPNGStream(*colchicine, strm, params);
+      // read it back out
+      std::unique_ptr<ROMol> mol(PNGStringToMol(pngString));
+      REQUIRE(mol);
+      CHECK(mol->getNumAtoms() == 29);
+      CHECK(mol->getNumConformers() == 1);
+      CHECK(!mol->hasProp(propertyName));
+    }
+    {
+      std::ifstream strm(fname, std::ios::in | std::ios::binary);
+      params.propertyFlags = PicklerOps::PropertyPickleOptions::AllProps;
+      auto pngString = addMolToPNGStream(*colchicine, strm, params);
+      // read it back out
+      std::unique_ptr<ROMol> mol(PNGStringToMol(pngString));
+      REQUIRE(mol);
+      CHECK(mol->getNumAtoms() == 29);
+      CHECK(mol->getNumConformers() == 1);
+      CHECK(mol->hasProp(propertyName));
+      CHECK(mol->getProp<std::string>(propertyName) == propertyValue);
+    }
+    {
+      std::ifstream strm(fname, std::ios::in | std::ios::binary);
+      params.includePkl = false;
+      params.includeSmiles = true;
+      params.cxSmilesFlags = SmilesWrite::CXSmilesFields::CX_ALL_BUT_COORDS;
+      auto pngString = addMolToPNGStream(*colchicine, strm, params);
+      // read it back out
+      std::unique_ptr<ROMol> mol(PNGStringToMol(pngString));
+      REQUIRE(mol);
+      CHECK(mol->getNumAtoms() == 29);
+      CHECK(mol->getNumConformers() == 0);
+      CHECK(!mol->hasProp(propertyName));
+    }
+  }
+  SECTION("use original wedging") {
+    std::string fname =
+        rdbase +
+        "/Code/GraphMol/FileParsers/test_data/colchicine.no_metadata.png";
+    auto colchicineUnusualWedging =
+        R"CTAB(
+     RDKit          2D
+
+ 29 31  0  0  0  0  0  0  0  0999 V2000
+    6.4602    1.0300    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    5.3062    1.9883    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    3.8993    1.4680    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.7453    2.4262    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.3384    1.9059    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.0856    0.4273    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.2396   -0.5309    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.9868   -2.0094    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    3.1408   -2.9677    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    3.6465   -0.0106    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    4.8005   -0.9688    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    4.5477   -2.4474    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.2280   -0.2968    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.1857   -1.7387    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.6836   -2.9611    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.1813   -3.0436    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.7569   -4.4288    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -4.2442   -4.6230    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -3.1797   -1.9240    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -4.6215   -2.3378    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.9268   -0.4455    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.6132    0.2787    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.0269    1.7205    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -3.5055    1.9733    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+   -4.0258    3.3802    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -5.5043    3.6330    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -3.0675    4.5342    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.1576    2.9429    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.3401    3.0254    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  2  3  1  0
+  3  4  2  0
+  4  5  1  0
+  5  6  2  0
+  6  7  1  0
+  7  8  1  0
+  8  9  1  0
+  7 10  2  0
+ 10 11  1  0
+ 11 12  1  0
+  6 13  1  0
+ 13 14  2  0
+ 14 15  1  0
+ 15 16  2  0
+ 16 17  1  0
+ 17 18  1  0
+ 16 19  1  0
+ 19 20  2  0
+ 19 21  1  0
+ 21 22  2  0
+ 23 22  1  1
+ 23 24  1  0
+ 24 25  1  0
+ 25 26  1  0
+ 25 27  2  0
+ 23 28  1  0
+ 28 29  1  0
+ 10  3  1  0
+ 22 13  1  0
+ 29  5  1  0
+M  END
+)CTAB"_ctab;
+    REQUIRE(colchicineUnusualWedging);
+    CHECK(colchicineUnusualWedging->getNumConformers() == 1);
+    SmilesWriteParams ps;
+    CHECK(MolToCXSmiles(*colchicineUnusualWedging).find("wU:22.24|") !=
+          std::string::npos);
+    CHECK(MolToCXSmiles(*colchicineUnusualWedging, ps, SmilesWrite::CX_ALL,
+                        RestoreBondDirOptionTrue)
+              .find("wU:22.23|") != std::string::npos);
+    PNGMetadataParams params;
+    params.includePkl = true;
+    params.includeSmiles = true;
+    params.includeMol = true;
+    params.propertyFlags = PicklerOps::PropertyPickleOptions::AtomProps |
+                           PicklerOps::PropertyPickleOptions::BondProps;
+    {
+      std::ifstream strm(fname, std::ios::in | std::ios::binary);
+      auto pngString =
+          addMolToPNGStream(*colchicineUnusualWedging, strm, params);
+      // read it back out
+      std::unique_ptr<ROMol> mol(PNGStringToMol(pngString));
+      REQUIRE(mol);
+      CHECK(mol->getNumAtoms() == 29);
+      CHECK(mol->getNumConformers() == 1);
+      CHECK(
+          MolToCXSmiles(*mol, ps, SmilesWrite::CX_ALL, RestoreBondDirOptionTrue)
+              .find("wU:22.23|") != std::string::npos);
+      auto metadata = PNGStringToMetadata(pngString);
+      auto smilesFound = false;
+      auto ctabFound = false;
+      auto pklFound = false;
+      for (const auto &[key, value] : metadata) {
+        if (key.substr(0, 6) == "SMILES") {
+          smilesFound = true;
+          CHECK(value.find("wU:22.24|") != std::string::npos);
+        } else if (key.substr(0, 3) == "MOL") {
+          ctabFound = true;
+          CHECK(value.find(" 23 24  1  1") != std::string::npos);
+        } else if (key.substr(0, 8) == "rdkitPKL") {
+          pklFound = true;
+          RWMol molFromPkl(value);
+          CHECK(MolToMolBlock(molFromPkl).find(" 23 24  1  1") !=
+                std::string::npos);
+          Chirality::reapplyMolBlockWedging(molFromPkl);
+          CHECK(MolToMolBlock(molFromPkl).find(" 23 22  1  1") !=
+                std::string::npos);
+        }
+      }
+      CHECK((smilesFound && ctabFound && pklFound));
+    }
+    {
+      params.restoreBondDirs = RestoreBondDirOptionTrue;
+      std::ifstream strm(fname, std::ios::in | std::ios::binary);
+      auto pngString =
+          addMolToPNGStream(*colchicineUnusualWedging, strm, params);
+      // read it back out
+      std::unique_ptr<ROMol> mol(PNGStringToMol(pngString));
+      REQUIRE(mol);
+      CHECK(mol->getNumAtoms() == 29);
+      CHECK(mol->getNumConformers() == 1);
+      CHECK(
+          MolToCXSmiles(*mol, ps, SmilesWrite::CX_ALL, RestoreBondDirOptionTrue)
+              .find("wU:22.23|") != std::string::npos);
+      auto metadata = PNGStringToMetadata(pngString);
+      auto smilesFound = false;
+      auto ctabFound = false;
+      auto pklFound = false;
+      for (const auto &[key, value] : metadata) {
+        if (key.substr(0, 6) == "SMILES") {
+          smilesFound = true;
+          CHECK(value.find("wU:22.23|") != std::string::npos);
+        } else if (key.substr(0, 3) == "MOL") {
+          ctabFound = true;
+          CHECK(value.find(" 23 22  1  1") != std::string::npos);
+        } else if (key.substr(0, 8) == "rdkitPKL") {
+          pklFound = true;
+          RWMol molFromPkl(value);
+          CHECK(MolToMolBlock(molFromPkl).find(" 23 24  1  1") !=
+                std::string::npos);
+          Chirality::reapplyMolBlockWedging(molFromPkl);
+          CHECK(MolToMolBlock(molFromPkl).find(" 23 22  1  1") !=
+                std::string::npos);
+        }
+      }
+      CHECK((smilesFound && ctabFound && pklFound));
+    }
   }
 }
 TEST_CASE("multiple molecules in the PNG", "[writer][PNG]") {
@@ -3428,7 +3645,7 @@ M  END
     auto mb = MolToV3KMolBlock(*m);
     CHECK(mb.find("V30 8 10 5 8") != std::string::npos);
     CHECK(MolToSmiles(*m) ==
-          "CC1=O~[H]OC(C)C1");  // the SMILES writer still doesn't know what to
+          "CC1CC(C)O[H]~O=1");  // the SMILES writer still doesn't know what to
                                 // do with it
   }
 }
@@ -3890,7 +4107,9 @@ M  V30 1 1 1 2
 M  V30 END BOND
 M  V30 END CTAB
 M  END)CTAB";
-    { REQUIRE_THROWS_AS(MolBlockToMol(ctab), FileParseException); }
+    {
+      REQUIRE_THROWS_AS(MolBlockToMol(ctab), FileParseException);
+    }
     {
       bool sanitize = true;
       bool removeHs = true;
@@ -5553,7 +5772,7 @@ M  END
       CHECK(mb.find("NOT [N]") != std::string::npos);
     }
   }
-  SECTION("don't output the query if it's not negated") {
+  SECTION("output the query even if it's not negated") {
     auto m = R"CTAB(
   Mrv2211 01052305042D
 
@@ -5572,7 +5791,7 @@ M  END
     auto mb = MolToV3KMolBlock(*m);
     {
       INFO(mb);
-      CHECK(mb.find("[N]") == std::string::npos);
+      CHECK(mb.find("V30 1 [N]") != std::string::npos);
     }
   }
   SECTION("v2000") {
@@ -5863,16 +6082,7 @@ TEST_CASE("MaeMolSupplier setData and reset methods",
   unsigned i = 0;
   while (!supplier.atEnd()) {
     INFO("Second input, mol " + std::to_string(i));
-
-    std::unique_ptr<ROMol> molptr;
-    try {
-      molptr.reset(supplier.next());
-    } catch (const FileParseException &) {
-      // the 4th structure is intentionally bad.
-    }
-
-    REQUIRE((i == 3) ^ (molptr != nullptr));
-
+    std::unique_ptr<ROMol> molptr(supplier.next());
     ++i;
   }
   INFO("Second input, mol count");
@@ -5996,7 +6206,7 @@ void check_roundtripped_properties(RDProps &original, RDProps &roundtrip) {
   REQUIRE(std::includes(roundtripPropNames.begin(), roundtripPropNames.end(),
                         originalPropNames.begin(), originalPropNames.end()));
 
-  for (const auto &o : original.getDict().getData()) {
+  for (const auto &o : original.getDict()) {
     if (o.key == detail::computedPropName) {
       continue;
     }
@@ -6806,6 +7016,8 @@ TEST_CASE("StereoGroup id forwarding", "[StereoGroup][ctab]") {
 TEST_CASE(
     "GitHub issue #6664: Mol file parser strips stereogenic H from imine bonds",
     "[reader]") {
+  auto useLegacy = GENERATE(true, false);
+  UseLegacyStereoPerceptionFixture fx(useLegacy);
   SECTION("mol file") {
     auto mol = R"CTAB(
                     2D
@@ -6832,7 +7044,13 @@ M  END
 
     auto dblBond = mol->getBondWithIdx(3);
     REQUIRE(dblBond->getBondType() == Bond::DOUBLE);
-    CHECK(dblBond->getStereo() == Bond::STEREOE);
+    if (useLegacy) {
+      CHECK(dblBond->getStereo() == Bond::STEREOE);
+    } else {
+      CHECK(dblBond->getStereo() == Bond::STEREOCIS);
+      CHECK(dblBond->getStereoAtoms()[0] == 0);
+      CHECK(dblBond->getStereoAtoms()[1] == 6);
+    }
   }
   SECTION("mol2 file") {
     auto mol = R"MOL2(
@@ -6865,7 +7083,13 @@ USER_CHARGES
 
     auto dblBond = mol->getBondWithIdx(5);
     REQUIRE(dblBond->getBondType() == Bond::DOUBLE);
-    CHECK(dblBond->getStereo() == Bond::STEREOE);
+    if (useLegacy) {
+      CHECK(dblBond->getStereo() == Bond::STEREOE);
+    } else {
+      CHECK(dblBond->getStereo() == Bond::STEREOCIS);
+      CHECK(dblBond->getStereoAtoms()[0] == 0);
+      CHECK(dblBond->getStereoAtoms()[1] == 6);
+    }
   }
 }
 
@@ -7125,34 +7349,18 @@ TEST_CASE(
   }
 }
 
-class FragTest {
- public:
-  std::string fileName;
-  bool expectedResult;
-  bool reapplyMolBlockWedging;
-  unsigned int origSgroupCount;
-  unsigned int newSgroupCount;
-
-  FragTest(std::string fileNameInit, bool expectedResultInit,
-           bool reapplyMolBlockWedgingInit, unsigned int origSgroupCountInit,
-           unsigned int newSgroupCountInit)
-      : fileName(fileNameInit),
-        expectedResult(expectedResultInit),
-        reapplyMolBlockWedging(reapplyMolBlockWedgingInit),
-        origSgroupCount(origSgroupCountInit),
-        newSgroupCount(newSgroupCountInit){};
-};
-
-void testFragmentation(const FragTest &fragTest) {
-  INFO(fragTest.fileName);
+void testFragmentation(const std::string &fileName,
+                       unsigned int origSgroupCount,
+                       unsigned int newSgroupCount) {
+  INFO(fileName);
   std::string rdbase = getenv("RDBASE");
 
   std::string fName = rdbase +
                       "/Code/GraphMol/FileParsers/test_data/sgroupFragments/" +
-                      fragTest.fileName;
+                      fileName;
   std::unique_ptr<RWMol> mol(MolFileToMol(fName, false));  // don't sanitize yet
   REQUIRE(mol);
-  CHECK(getSubstanceGroups(*mol).size() == fragTest.origSgroupCount);
+  CHECK(getSubstanceGroups(*mol).size() == origSgroupCount);
 
   auto frags = MolOps::getMolFrags(*mol, true);
   CHECK(frags.size() > 1);
@@ -7169,9 +7377,9 @@ void testFragmentation(const FragTest &fragTest) {
   }
 
   CHECK(largestFrag);
-  CHECK(getSubstanceGroups(*largestFrag).size() == fragTest.newSgroupCount);
+  CHECK(getSubstanceGroups(*largestFrag).size() == newSgroupCount);
 
-  if (fragTest.origSgroupCount == fragTest.newSgroupCount) {
+  if (origSgroupCount == newSgroupCount) {
     // if the number of sgroups is the same, then the sgroups should be the
     // same
     for (unsigned int sgIndex = 0;
@@ -7184,37 +7392,86 @@ void testFragmentation(const FragTest &fragTest) {
 }
 
 TEST_CASE("FragmentSgroupTest", "[bug][reader]") {
-  std::string rdbase = getenv("RDBASE");
   SECTION("basics") {
-    std::vector<FragTest> tests = {
-        FragTest("polymerSalt.mol", true, true, 1, 1),
-        FragTest("copolymer_sgroup.sdf", true, true, 1,
-                 0),  // fragmntation does not keep the sgroup for this one
-        FragTest("DataSgroup.sdf", true, true, 2, 2),
-        FragTest("DataSgroupMissingUnitsDisplayed.sdf", true, true, 1, 1),
-        FragTest("EmbeddedSGroupSUP_MUL.sdf", true, true, 2, 2),
-        FragTest("EmbeddedSgroupCOP_SUP.sdf", true, true, 2, 2),
-        FragTest("EmbeddedSgroupDAT_SUP.sdf", true, true, 2, 2),
-        FragTest("EmbeddedSgroupMUL_MUL.sdf", true, true, 3, 3),
-        FragTest("EmbeddedSgroupMUL_SUP.sdf", true, true, 2, 2),
-        FragTest("EmbeddedSgroupSRU_SUP.sdf", true, true, 2, 2),
-        FragTest("EmbeddedSgroupSUPEXP_SUP.sdf", true, true, 2, 2),
-        FragTest("EmbeddedSgroupSUPEXP_SUP2.sdf", true, true, 2, 2),
-        FragTest("EmbeddedSgroupSUP_SUP.sdf", true, true, 2, 2),
-        FragTest("EmbeddedSgroupSUP_SUP2.sdf", true, true, 2, 2),
-        FragTest("GenericSgroup.sdf", true, true, 1, 1),
-        FragTest("MarvinOldSuperGroupTest.sdf", true, true, 9, 5),
-        FragTest("MonomerSgroup.sdf", true, true, 1, 1),
-        FragTest("MultipleSgroup.sdf", true, true, 1, 1),
-        FragTest("MultipleSgroupParentInMiddleOfAtomBlock.sdf", true, true, 1,
-                 1),
-        FragTest("SgroupExpanded.sdf", true, true, 1, 1),
-        FragTest("SgroupMultAttach.sdf", true, true, 4, 4),
-        FragTest("Sgroup_MUL_ParentInMiddle.sdf", true, true, 1, 1),
-        FragTest("modification_sgroup.sdf", true, true, 2, 1),
+    std::vector<std::tuple<std::string, unsigned int, unsigned int>> tests = {
+        {"polymerSalt.mol", 1, 1},
+        {"copolymer_sgroup.sdf", 1,
+         0},  // fragmntation does not keep the sgroup for this one
+        {"DataSgroup.sdf", 2, 2},
+        {"DataSgroupMissingUnitsDisplayed.sdf", 1, 1},
+        {"EmbeddedSGroupSUP_MUL.sdf", 2, 2},
+        {"EmbeddedSgroupCOP_SUP.sdf", 2, 2},
+        {"EmbeddedSgroupDAT_SUP.sdf", 2, 2},
+        {"EmbeddedSgroupMUL_MUL.sdf", 3, 3},
+        {"EmbeddedSgroupMUL_SUP.sdf", 2, 2},
+        {"EmbeddedSgroupSRU_SUP.sdf", 2, 2},
+        {"EmbeddedSgroupSUPEXP_SUP.sdf", 2, 2},
+        {"EmbeddedSgroupSUPEXP_SUP2.sdf", 2, 2},
+        {"EmbeddedSgroupSUP_SUP.sdf", 2, 2},
+        {"EmbeddedSgroupSUP_SUP2.sdf", 2, 2},
+        {"GenericSgroup.sdf", 1, 1},
+        {"MarvinOldSuperGroupTest.sdf", 9, 5},
+        {"MonomerSgroup.sdf", 1, 1},
+        {"MultipleSgroup.sdf", 1, 1},
+        {"MultipleSgroupParentInMiddleOfAtomBlock.sdf", 1, 1},
+        {"SgroupExpanded.sdf", 1, 1},
+        {"SgroupMultAttach.sdf", 4, 4},
+        {"Sgroup_MUL_ParentInMiddle.sdf", 1, 1},
+        {"modification_sgroup.sdf", 2, 1},
     };
-    for (auto test : tests) {
-      testFragmentation(test);
+    for (const auto &[fileName, origSgroupCount, newSgroupCount] : tests) {
+      testFragmentation(fileName, origSgroupCount, newSgroupCount);
+    }
+  };
+}
+
+void testWedges(const std::string &fileName, unsigned int origWedgeCount,
+                unsigned int newWedgeCount) {
+  INFO(fileName);
+
+  UseLegacyStereoPerceptionFixture reset_stereo_perception{false};
+
+  std::string rdbase = getenv("RDBASE");
+
+  std::string fName =
+      rdbase + "/Code/GraphMol/FileParsers/test_data/wedgeTests/" + fileName;
+  std::unique_ptr<RWMol> mol(MolFileToMol(fName, true));  //
+  REQUIRE(mol);
+
+  RDKit::Chirality::reapplyMolBlockWedging(*mol, true, false);
+
+  unsigned int wedgeCount = 0;
+  for (const auto bond : mol->bonds()) {
+    if (bond->getBondDir() == Bond::BEGINWEDGE ||
+        bond->getBondDir() == Bond::BEGINDASH) {
+      ++wedgeCount;
+    }
+  }
+
+  CHECK(wedgeCount == origWedgeCount);
+
+  RDKit::Chirality::reapplyMolBlockWedging(*mol, true, true);
+
+  wedgeCount = 0;
+  for (const auto bond : mol->bonds()) {
+    if (bond->getBondDir() == Bond::BEGINWEDGE ||
+        bond->getBondDir() == Bond::BEGINDASH) {
+      ++wedgeCount;
+    }
+  }
+
+  CHECK(wedgeCount == newWedgeCount);
+}
+
+TEST_CASE("WedgeTest", "[bug][reader]") {
+  SECTION("basics") {
+    std::vector<std::tuple<std::string, unsigned int, unsigned int>> tests = {
+        {"JDQ443_atropBad1.sdf", 2, 0},
+        {"badWedgeError.sdf", 1, 0},
+        {"StereoGroupError.mol", 2, 1},
+    };
+    for (const auto &[fileName, origWedgeCount, newWedgeCount] : tests) {
+      testWedges(fileName, origWedgeCount, newWedgeCount);
     }
   };
 }
@@ -7545,4 +7802,398 @@ M  END)CTAB";
       REQUIRE(m);
     }
   }
+}
+
+TEST_CASE("Github #8820: allowed list atoms should be read as dummy atoms") {
+  SECTION("v3k basics") {
+    auto mol = R"CTAB(
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 3 2 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C -14.969697 7.242424 0.000000 0
+M  V30 2 [C,N] -13.670659 7.992424 0.000000 0
+M  V30 3 C -12.371621 7.242424 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 2 3
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+$$$$
+)CTAB"_ctab;
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 3);
+    CHECK(mol->getAtomWithIdx(1)->getAtomicNum() == 0);
+    auto ctab = MolToV3KMolBlock(*mol);
+    CHECK(ctab.find("V30 2 [C,N]") != std::string::npos);
+  }
+  SECTION("v3k not") {
+    auto mol = R"CTAB(
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 3 2 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C -14.969697 7.242424 0.000000 0
+M  V30 2 "NOT [C,N]" -13.670659 7.992424 0.000000 0
+M  V30 3 C -12.371621 7.242424 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 2 3
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+$$$$
+)CTAB"_ctab;
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 3);
+    CHECK(mol->getAtomWithIdx(1)->getAtomicNum() == 0);
+    auto ctab = MolToV3KMolBlock(*mol);
+    CHECK(ctab.find("V30 2 \"NOT [C,N]\"") != std::string::npos);
+  }
+  SECTION("v3k single atom") {
+    auto mol = R"CTAB(
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 3 2 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C -14.969697 7.242424 0.000000 0
+M  V30 2 [C] -13.670659 7.992424 0.000000 0
+M  V30 3 C -12.371621 7.242424 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 2 3
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+$$$$
+)CTAB"_ctab;
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 3);
+    CHECK(mol->getAtomWithIdx(1)->getAtomicNum() == 0);
+    auto ctab = MolToV3KMolBlock(*mol);
+    CHECK(ctab.find("V30 2 [C]") != std::string::npos);
+  }
+
+  SECTION("v3k not single atom") {
+    auto mol = R"CTAB(
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 3 2 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C -14.969697 7.242424 0.000000 0
+M  V30 2 "NOT [C]" -13.670659 7.992424 0.000000 0
+M  V30 3 C -12.371621 7.242424 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 2 3
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+$$$$
+)CTAB"_ctab;
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 3);
+    CHECK(mol->getAtomWithIdx(1)->getAtomicNum() == 0);
+    auto ctab = MolToV3KMolBlock(*mol);
+    // this now ends up being a NOT list query on output:
+    CHECK(ctab.find("V30 2 \"NOT [C]\"") != std::string::npos);
+  }
+
+  SECTION("v2k") {
+    auto mol = R"CTAB(
+     RDKit          2D
+
+  3  2  0  0  0  0  0  0  0  0999 V2000
+  -14.9697    7.2424    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  -13.6707    7.9924    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  -12.3716    7.2424    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  2  3  1  0
+M  ALS   2  2 F C   N   
+M  END
+)CTAB"_ctab;
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 3);
+    CHECK(mol->getAtomWithIdx(1)->getAtomicNum() == 0);
+    auto ctab = MolToMolBlock(*mol);
+    CHECK(ctab.find("ALS") != std::string::npos);
+  }
+}
+
+TEST_CASE(
+    "Github #8823: aromaticity perception with list queries depends on ordering of atoms") {
+  std::string rdbase = getenv("RDBASE");
+  std::string fName =
+      rdbase + "/Code/GraphMol/FileParsers/test_data/github8823.sdf";
+  auto suppl = v2::FileParsers::SDMolSupplier(fName);
+  REQUIRE(suppl.length() == 3);
+  for (auto i = 0u; i < suppl.length(); ++i) {
+    auto m = suppl[i];
+    REQUIRE(m);
+    REQUIRE(m->getNumAtoms() == 5);
+    CHECK(m->getBondWithIdx(0)->getBondType() == Bond::AROMATIC);
+  }
+}
+
+TEST_CASE("GitHub Issue #8873: Warn/fail on multiple ABS stereo groups") {
+  // This is illegal, according to the spec (ABS groups must be unique)
+  auto mb = R"CTAB(
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 7 6 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 N -3.696970 2.121212 0.000000 0
+M  V30 2 C -2.397932 2.871212 0.000000 0
+M  V30 3 C -1.098893 2.121212 0.000000 0
+M  V30 4 C 0.200145 2.871212 0.000000 0
+M  V30 5 O 1.499183 2.121212 0.000000 0
+M  V30 6 C -2.397932 4.371212 0.000000 0
+M  V30 7 C 0.200145 4.371212 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 2 3
+M  V30 3 1 3 4
+M  V30 4 1 4 5
+M  V30 5 1 2 6 CFG=1
+M  V30 6 1 4 7 CFG=1
+M  V30 END BOND
+M  V30 BEGIN COLLECTION
+M  V30 MDLV30/STEABS ATOMS=(1 2)
+M  V30 MDLV30/STEABS ATOMS=(1 4)
+M  V30 END COLLECTION
+M  V30 END CTAB
+M  END
+$$$$
+)CTAB";
+
+  constexpr bool removeHs = true;
+  constexpr bool sanitize = true;
+
+  SECTION("strict parsing disabled: warn and collapse") {
+    bool strictParsing = false;
+    std::unique_ptr<ROMol> m{
+        MolBlockToMol(mb, sanitize, removeHs, strictParsing)};
+    REQUIRE(m);
+
+    const auto &stgs = m->getStereoGroups();
+    REQUIRE(stgs.size() == 1);
+    const auto &stg = stgs.front();
+    CHECK(stg.getGroupType() == StereoGroupType::STEREO_ABSOLUTE);
+    CHECK(stg.getAtoms().size() == 2);
+  }
+
+  SECTION("strict parsing disabled: throw") {
+    bool strictParsing = true;
+    REQUIRE_THROWS_AS(MolBlockToMol(mb, sanitize, removeHs, strictParsing),
+                      FileParseException);
+  }
+}
+
+TEST_CASE(
+    "V3000 aromatic bonds with explicit H: kekulization after H removal") {
+  // The V3000 parser sets aromatic flags on bonds but not atoms.
+  // When removeHs strips an explicit H from aromatic N, molRemoveH must
+  // still recognise the atom as aromatic (via its bond flags) so that
+  // numExplicitHs is incremented.  Without that, the kekuliser cannot
+  // distinguish pyrrole N from pyridine N and kekulization fails.
+  auto molblock = R"MOL(
+  ChemDraw03022611582D
+
+  0  0  0     0  0              0 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 7 7 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C 1.452059 0.404789 0.000000 0
+M  V30 2 C 0.667439 0.149850 0.000000 0
+M  V30 3 N 0.412500 -0.634772 0.000000 0
+M  V30 4 C -0.412500 -0.634772 0.000000 0
+M  V30 5 N -0.667438 0.149850 0.000000 0
+M  V30 6 C -0.000000 0.634772 0.000000 0
+M  V30 7 H -1.452059 0.404790 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 4 2 3
+M  V30 3 4 3 4
+M  V30 4 4 4 5
+M  V30 5 4 5 6
+M  V30 6 4 2 6
+M  V30 7 1 5 7
+M  V30 END BOND
+M  V30 END CTAB
+M  END
+)MOL";
+
+  SECTION("default sanitize + removeHs") {
+    std::unique_ptr<RWMol> mol(MolBlockToMol(molblock));
+    REQUIRE(mol);
+    CHECK(MolToSmiles(*mol) == "Cc1c[nH]cn1");
+  }
+
+  SECTION("pyrrole N has correct explicit H count after H removal") {
+    std::unique_ptr<RWMol> mol(MolBlockToMol(molblock));
+    REQUIRE(mol);
+    // Atom 4 in the original block is the [nH] nitrogen (index 4 after
+    // H removal and reindexing — find it by checking for aromatic N with H).
+    bool foundPyrroleN = false;
+    for (const auto atom : mol->atoms()) {
+      if (atom->getAtomicNum() == 7 && atom->getIsAromatic() &&
+          atom->getTotalNumHs() == 1) {
+        CHECK(atom->getNumExplicitHs() == 1);
+        foundPyrroleN = true;
+      }
+    }
+    CHECK(foundPyrroleN);
+  }
+}
+
+TEST_CASE("duplicates in stereo groups") {
+  auto ctab = R"CTAB(
+  Mrv1642508181718102D          
+
+  0  0  0     0  0            999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 8 7 0 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C -5.2222 4.7778 0 0 CFG=2
+M  V30 2 Br -6.9685 5.5478 0 0
+M  V30 3 C -5.0557 3.2468 0 0
+M  V30 4 C -3.9796 5.6874 0 0 CFG=2
+M  V30 5 C -2.5705 5.0661 0 0 CFG=1
+M  V30 6 F -1.3279 5.9758 0 0
+M  V30 7 C -4.1461 7.2184 0 0
+M  V30 8 C -2.404 3.5352 0 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 1 4
+M  V30 3 1 4 5
+M  V30 4 1 5 6
+M  V30 5 1 4 7 CFG=1
+M  V30 6 1 5 8 CFG=1
+M  V30 7 1 1 3 CFG=1
+M  V30 END BOND
+M  V30 BEGIN COLLECTION
+M  V30 MDLV30/STEREL1 ATOMS=(2 4 4)
+M  V30 END COLLECTION
+M  V30 END CTAB
+M  END
+)CTAB";
+  // CHECK_THROWS_AS(v2::FileParsers::MolFromMolBlock(ctab),
+  // FileParseException);
+  v2::FileParsers::MolFileParserParams params;
+  params.strictParsing = false;
+  auto m = v2::FileParsers::MolFromMolBlock(ctab, params);
+  REQUIRE(m);
+  const auto &stgs = m->getStereoGroups();
+  REQUIRE(stgs.size() == 1);
+  CHECK(stgs.front().getGroupType() == StereoGroupType::STEREO_OR);
+  CHECK(stgs.front().getAtoms().size() == 1);
+}
+
+TEST_CASE("mol2 reader out-of-bounds access") {
+  SECTION("atom index too high") {
+    std::string mol2 = R"MOL2(@<TRIPOS>MOLECULE
+
+2 1
+@<TRIPOS>ATOM
+1 C1 0.0 0.0 0.0 C
+2 C2 1.0 0.0 0.0 C
+@<TRIPOS>BOND
+1 1 28 1
+)MOL2";
+    REQUIRE_THROWS_AS(v2::FileParsers::MolFromMol2Block(mol2),
+                      FileParseException);
+  }
+  SECTION("atom index zero") {
+    std::string mol2 = R"MOL2(@<TRIPOS>MOLECULE
+
+2 1
+@<TRIPOS>ATOM
+1 C1 0.0 0.0 0.0 C
+2 C2 1.0 0.0 0.0 C
+@<TRIPOS>BOND
+1 1 0 1
+)MOL2";
+    REQUIRE_THROWS_AS(v2::FileParsers::MolFromMol2Block(mol2),
+                      FileParseException);
+  }
+}
+
+TEST_CASE("OOB access with bad SGroup") {
+  SECTION("as reported") {
+    std::string molblock = R"CTAB(poc
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 2 1 1 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C 0.0 0.0 0.0 0
+M  V30 2 H 1.0 0.0 0.0 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 END BOND
+M  V30 BEGIN SGROUP
+M  V30 1 SUP 0 ATOMS=(1 1) SAP=(1
+M  V30 END SGROUP
+M  V30 END CTAB
+M  END)CTAB";
+    REQUIRE_THROWS_AS(v2::FileParsers::MolFromMolBlock(molblock),
+                      FileParseException);
+  }
+}
+
+TEST_CASE(
+    "CMLWriter handles chiral centers with implicit hydrogens correctly") {
+  auto mol = v2::SmilesParse::MolFromSmiles("F[C@H](Br)Cl");
+  REQUIRE(mol);
+
+  std::string cml = MolToCMLBlock(*mol);
+  REQUIRE(cml.find("atomParity atomRefs4=\"a0 a2 a3 a1\"") !=
+          std::string::npos);
+}
+
+TEST_CASE("Github #10031: atom map numbers and isotopes above 999") {
+  for (const auto &smi : {"[CH4:1000]", "[1000CH4]", "[1000*]C"}) {
+    INFO(smi);
+    auto m = v2::SmilesParse::MolFromSmiles(smi);
+    REQUIRE(m);
+    CHECK_THROWS_AS(MolToV2KMolBlock(*m), ValueErrorException);
+    // by default we get a V3K block, which keeps the values
+    auto mb = MolToMolBlock(*m);
+    CHECK(mb.find("V3000") != std::string::npos);
+    auto m2 = v2::FileParsers::MolFromMolBlock(mb);
+    REQUIRE(m2);
+    CHECK(m2->getAtomWithIdx(0)->getAtomMapNum() ==
+          m->getAtomWithIdx(0)->getAtomMapNum());
+    CHECK(m2->getAtomWithIdx(0)->getIsotope() ==
+          m->getAtomWithIdx(0)->getIsotope());
+  }
+  // 999 still fits
+  auto m = "[999CH4:999]"_smiles;
+  REQUIRE(m);
+  auto mb = MolToMolBlock(*m);
+  CHECK(mb.find("V2000") != std::string::npos);
+  auto m2 = v2::FileParsers::MolFromMolBlock(mb);
+  REQUIRE(m2);
+  CHECK(m2->getAtomWithIdx(0)->getAtomMapNum() == 999);
+  CHECK(m2->getAtomWithIdx(0)->getIsotope() == 999);
 }

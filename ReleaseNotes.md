@@ -1,42 +1,1740 @@
-# Release_2025.03.1
-(Changes relative to Release_2024.09.1)
-## Backwards incompatible changes
-- The order of combinations returned by Chem.Pharm2D.Utils.GetUniqueCombinations has changed to be in numerical order. The combinations themselves are unchanged.
-- The MaeWriter class will now throw when attempting to write an empty Mol or when there are errors during the writing (e.g. kekulization errors). Previous behavior
-was to log an error and return an empty string.
+# Release_2027.03.1
+(Changes relative to Release_2026.09.1)
 
 ## Acknowledgements
 (Note: I'm no longer attempting to manually curate names. If you would like to
 see your contribution acknowledged with your name, please set your name in
 GitHub)
 
+Co5mos, İlker YILMAZ
 
 ## Highlights
 
-## Backwards incompatible changes
-- The functions getImplicitValence(), getNumImplicitHs(), getDegree(), and getTotalDegree(), now return 0 for atoms that are not associated with molecules (previously they threw exceptions)
-- SMILES and RGroupDecomp JSON parsers were moved to their own translation units.
-This will require C++ code using those JSON parsers to be added #include directives
-for GraphMol/SmilesParse/SmilesJSONParsers.h and
-GraphMol/RGroupDecomposition/RGroupDecompJSONParsers.h, respectively.
-- Replaced enums in the signatures of MolToCXSmiles and updateCXSmilesFieldsFromJSON
-with the underlying types. This may require existing C++ code using those
-functions to be updated accordingly.
-- HasPropWithValueQueryBase used RDKit::Dict::Pair to return data used for serializing object in a molecule  pickle.  This has been changed to RDKit::PairHolder which automatically manages memory.
-- The colors of annotations on atoms and bonds are now controlled by the drawing options `atomNoteColour` and `bondNoteColour` instead of the general `annotationColour`.
+## Backwards incompatible changes:
+- `RingInfo` now stores its rings in flat, contiguous arrays, and most of its
+  C++ methods that returned references to `std::vector`s now return
+  non-owning `std::span`s or span-based views. Specifically,
+  `RingInfo::atomRings()` and `RingInfo::bondRings()` now return a
+  `RingInfo::RingsView` instead of `const VECT_INT_VECT &`, and
+  `RingInfo::atomMembers()` and `RingInfo::bondMembers()` now return
+  `std::span<const int>` instead of `const INT_VECT &`. These views are
+  invalidated when the `RingInfo` is modified. `RingInfo::addRing()` now takes
+  `std::span<const int>` arguments. The Python, Java, and C# APIs are unchanged.
+- `Flippers.h` has been removed from the installed headers.
+- The algorithm used to identify bridgehead atoms has changed slightly. The
+  function CalcNumBridgeheadAtoms() may now return different results for some
+  molecules. To reflect this, the version number of that descriptor has been
+  increased from 2.0 to 3.0.
+
+## Code removed in this release:
+
+## Deprecated code (to be removed in a future release):
+- The C++ functions `RingUtils::makeRingNeighborMap()` and
+  `RingUtils::pickFusedRings()` have been deprecated, please use
+  `RingUtils::findFusedRingSystems()` instead.
+- The pure-Python implementation for `EnumerateStereoisomers` has been
+  deprecated in favor of the Python wrappers for the C++ `StereoisomerEnumerator`
+  class. The replacement is almost a drop-in replacement, though the random
+  seed and the default max number of isomers to return are different.
+
+# Release_2026.09.1
+(Changes relative to Release_2026.03.1)
+
+## Acknowledgements
+(Note: I'm no longer attempting to manually curate names. If you would like to
+see your contribution acknowledged with your name, please set your name in
+GitHub)
+
+reza bagheri alashti, Rody Arantes, Marco Ballarotto, Chris Von Bargen, Kevin
+Boyd, Katharina Buchthal, Kerim Buyukakyuz, Arthur Chan, Michael Cho, David
+Cosgrove, Mike DePaulo, Eloy Félix, Peter Gedeck, Lukas Geiger, Guillaume Godin,
+Huw Jones, Steven Kearnes, Brian Kelley, Jakub Klinkovský, Jimmy Kromann, Niels
+Maeder, John Mayfield, Vedran Miletić, Dan Nealschneider, Dmytro Radchenko,
+Emily Rhodes, Ricardo Rodriguez, Wonseok Shin, Raul Sofia, Vaibhav Srivastava,
+Jon Swain, Pavel Tomanek, Paolo Tosco, Ivan Tubert-Brohman, Riccardo Vianello,
+Inwan Yoo, Nic Zonta, dd, ajeyabsf, m_holmer, zengkaipeng(SII), css, reowszer,
+thomp-j, vwe-ibm, ankar-dav, dpdoughe
+
+
+## Highlights
+- This release includes a number of improvements to the RDKit's conformer
+  generator, including beta versions of ETKDGv4 and a new strategy for selecting
+  initial coordinates. These are not yet used by default, but we encourage people
+  to try them out - try the `rdDistGeom.ETKDGv4` parameters object and/or
+  setting `initialEmbeddingMode` to `rdDistGeom.INTERNAL_COORDINATE_EMBEDDING` -
+  and are looking for feedback.
+- We've created a new set of Python wrappers based on nanobind instead of
+  Boost::Python. The new wrappers, still in beta, are significantly faster. We
+  will be doing conda-forge builds of the new wrappers and would greatly
+  appreciate feedback from the community.
+- It's now possible to do shape-based searches in synthon spaces.
+
+
+## Backwards incompatible changes:
+- The C++ canonicalization helpers `Canon::initCanonAtoms()` and
+  `Canon::detail::initFragmentCanonAtoms()` now require caller-owned neighbor ID
+  storage. `Canon::canon_atom::nbrIds` is now a non-owning `std::span<int>`.
+- `Canon::canon_atom::bonds` now uses `boost::container::small_vector`.
+- Since #9208, atom rings are "normalized" so that the first atom in the ring
+  definition is the one with the lowest index, and the second one is the neighbor
+  to the first which also has the lowest index.
+- `MolTransforms.h` now includes `<Eigen/Core>` instead of `<Eigen/Dense>`. C++
+  code that included `MolTransforms.h` and relied on it to transitively pull in
+  the Eigen dense modules (LU/QR/SVD/etc.) must now include `<Eigen/Dense>`
+  directly.
+- `PicklerOps::QueryDetails` (in `GraphMol/MolPickler.h`) is now a
+  `std::variant` instead of a `boost::variant`. C++ code that inspects this type
+  must use `std::get`/`std::holds_alternative` and `.index()` in place of
+  `boost::get` and `.which()`. `MolPickler.h` also no longer includes
+  `<boost/variant.hpp>`.
+- `boost_adaptbx::python::streambuf` (in `RDBoost/python_streambuf.h`) now uses
+  `std::optional` instead of `boost::optional`, and the header no longer
+  includes `<boost/optional.hpp>`.
+- The `DistGeomHelpers::EmbedParameters` struct no longer has a constructor that
+  takes arguments in C++. If you want to initialize data members to non-default
+  values, use the designated initialization syntax. This change does not affect
+  Python.
+- MolToSmiles with canonical=false, ignoreAtomMapNumbers=true no longer strips
+  out the atom map numbers.
+- The default algorithm for symmetrizing the smallest set of smallest rings has
+  been changed. The new algorithm, based on the RingDecomposerLib from the Rarey
+  group, is faster in most cases and fixes some bugs in the legacy
+  implementation. In a limited number of cases (large macrocycles containing
+  multiple para-substituted rings) the new algorithm can take a long time to
+  find the very large number of symmetric rings; the old algorithm was faster in
+  these cases, but returned incorrect results. You can force use of the old
+  algorithm by either setting the environment variable
+  `RDK_USE_LEGACY_RING_FINDING` to 1 or by calling
+  `MolOps::setUseLegacyRingFinding(true)` (`Chem.SetUseLegacyRingFinding(True)`
+  from Python).
+- The GetSurfacePoints() function of DoubleCubicLatticeVolume by default now
+  returns only points which are actually on the surface. Previously all
+  potential surface points for each atom were returned. You can get the old
+  result by setting the `allPoints` argument to true.
 
 ## New Features and Enhancements:
+  - Legend position
+ (github issue #9023 from PaulC61)
+  - Implement nanobind wrappers for the RDKit
+ (github pull #9030 from greglandrum)
+  - Speed-up tautomer canonicalization, no API changes
+ (github pull #9134 from pechersky)
+  - CIP labeller performance: Don't calculate auxiliary descriptors unnecessarily
+ (github pull #9171 from d-b-w)
+  - Add spiro flipping to 2D coord generation
+ (github pull #9204 from ZontaNicola)
+  - Make RingDecomposerLib a mandatory dependency
+ (github pull #9209 from ricrogz)
+  - Adds SVE to BFGSOpt
+ (github pull #9216 from ajeyabsf)
+  - If templates match, skip ring number check
+ (github pull #9217 from ZontaNicola)
+  - Add some std::ranges support
+ (github pull #9218 from greglandrum)
+  - [bot] Update molecular templates header file
+ (github pull #9234 from github-actions[bot])
+  - Add optional default value to Mol.GetProp() in Python
+ (github issue #9241 from emilyrrhodes)
+  - CIPLabeler performance: Store vector of bonds
+ (github pull #9250 from d-b-w)
+  - Pandastools improvements
+ (github pull #9251 from marcobICR)
+  - Add MMFF Property Getter functions to python interface
+ (github issue #9253 from scal444)
+  - Multi conf gaussian shape
+ (github pull #9265 from DavidACosgrove)
+  - [bot] Update molecular templates header file
+ (github pull #9269 from github-actions[bot])
+  - Adds some features to the C# SWIG wrappers
+ (github pull #9274 from jones-gareth)
+  - Synthon space shape search
+ (github pull #9279 from DavidACosgrove)
+  - Configurable Stereo Group Label Prefixes in MolDrawOptions
+ (github issue #9281 from hdj-elixirsoftware)
+  - MolDrawOptions: Option for Uniform Bond Colour with Coloured Atom Labels
+ (github issue #9282 from hdj-elixirsoftware)
+  - add checked atom and bond iterators
+ (github pull #9290 from greglandrum)
+  - Adds MolToCDXMLBlock to FileParsers
+ (github pull #9291 from bp-kelley)
+  - All-In-One coordinate refinement for ETKDG
+ (github pull #9292 from nmaeder)
+  - add ability to block atoms/bonds from participating in tautomer zones
+ (github pull #9297 from greglandrum)
+  - Improve synthon substructure search performance ~20%
+ (github pull #9305 from d-b-w)
+  - Synthon substructure search 2x performance
+ (github pull #9307 from d-b-w)
+  - Configurable stereo labels in MolDraw2D
+ (github pull #9311 from DavidACosgrove)
+  - Replace combineMols with RWMol::insertMol in SynthonSpaceSearch
+ (github pull #9319 from DavidACosgrove)
+  - Add opt-in unity (jumbo) builds + fix latent missing include guards
+ (github pull #9342 from skearnes)
+  - Make substructure search Ctrl+c interruptible
+ (github pull #9349 from ricrogz)
+  - Adding github action npm package build and publish
+ (github pull #9366 from charnley)
+  - MacroMol core
+ (github pull #9373 from emilyrrhodes)
+  - add new clash resolution approach: open angles of the clashing chain
+ (github pull #9378 from ZontaNicola)
+  - Add ROMol name accessors
+ (github pull #9384 from i-tub)
+  - Handle Data SGroups with no "fieldname"
+ (github pull #9390 from tadhurst-cdd)
+  - Validate coordinate map entries before distance geometry embedding
+ (github pull #9420 from lyfar)
+  - Speed-up BertzCT, no value changes
+ (github pull #9447 from gratus907)
+  - change source of freetype in docker builds
+ (github pull #9448 from greglandrum)
+  - Install header for SGroup data label API
+ (github pull #9453 from cdvonbargen)
+  - Expose attachment-point labels and identity
+ (github pull #9454 from cdvonbargen)
+  - support ignoreAtoms in RDKitFingerprintGenerators
+ (github pull #9459 from greglandrum)
+  - Angle-based tolerances in bound matrix
+ (github pull #9460 from kabu00002)
+  - ConfGen: Use a better estimate of 1-2 distances when we don't have UFF atom params
+ (github pull #9465 from greglandrum)
+  - Reduce SMILES parser bond property staging
+ (github pull #9476 from scal444)
+  - Reuse Hanoi scratch buffer in canonical ranking
+ (github pull #9478 from scal444)
+  - Use contiguous canonical neighbor storage
+ (github pull #9480 from scal444)
+  - Use boost::small_vector to remove heap allocations in new_canon
+ (github pull #9481 from scal444)
+  - MacroMol Template
+ (github pull #9485 from emilyrrhodes)
+  - MacroMol Local Library
+ (github pull #9486 from emilyrrhodes)
+  - Use insertion sort for canonical neighbors
+ (github pull #9492 from scal444)
+  - Reduce comparisons and branches in bondholder compare
+ (github pull #9497 from scal444)
+  - Cache isAtomConjugCand in markConjAtomBonds
+ (github pull #9498 from scal444)
+  - Make checking in checked iterators stricter to avoid heap-use-after-free problems
+ (github pull #9500 from ricrogz)
+  - Limit hydrogen adjustment to aromatic changes
+ (github pull #9517 from scal444)
+  - Pull topology initialization out of cleanup loop
+ (github pull #9520 from scal444)
+  - Replace string comparison with int comparison in stereo code
+ (github pull #9526 from scal444)
+  - Preserve pubchem-align3d symbols with hidden visibility
+ (github pull #9537 from d-b-w)
+  - Add a colourScheme option to the MolDrawOptions JSON parser
+ (github pull #9545 from SeongsangCHO)
+  - CI: Implement "poor man's caching"
+ (github pull #9547 from ricrogz)
+  - Add configurable link-time optimization modes
+ (github pull #9555 from scal444)
+  - Feat/Get all conformer rmsd to ref mol
+ (github pull #9558 from nmaeder)
+  - Speed up and simplify SmilesWrite
+ (github pull #9565 from lgeiger)
+  - Cdxml querymol
+ (github pull #9567 from bp-kelley)
+  - Update the CI configuration
+ (github pull #9569 from greglandrum)
+  - Internal Coordinate Embedding
+ (github pull #9570 from kabu00002)
+  - Allow blocking atoms from being included in the tautomerization enumeration
+ (github pull #9625 from greglandrum)
+  - Feat/mmff for initial embedding
+ (github pull #9626 from nmaeder)
+  - Feat/etkdgv4
+ (github pull #9633 from nmaeder)
+  - Feature/add mol numatoms mol numheavyatoms support for qmol in postgresql cartridge
+ (github pull #9640 from dpdoughe)
+  - Fix inward substituent placement in 2D layouts
+ (github pull #9650 from d-b-w)
+
+## Documentation:
+  - Add more pyi patches, 2026-03
+ (github pull #9214 from pechersky)
+  - mention AI tools in the contrib guidelines
+ (github pull #9224 from greglandrum)
+  - Docs: fix CosineSimilarity formula and clarify similarity metric names in BitOps.h
+ (github pull #9264 from rezabagher)
+  - `rdchem.pyi` typing issue: non-default parameter following default parameter
+ (github issue #9335 from ankar-dav)
+  - Add stub for rdGaussianShape docs.
+ (github pull #9440 from DavidACosgrove)
+  - Correct comment in Point::signedAngleTo.
+ (github pull #9445 from DavidACosgrove)
+  - Mention Nanobind wrappers in Contribution Docs
+ (github pull #9483 from nmaeder)
+  - Add nanobind instructions to Install.md
+ (github pull #9491 from DavidACosgrove)
+  - docs: fix typo apparant -> apparent
+ (github pull #9544 from vaibhav8a)
+  - Fix spelling in fr_Ar_COO fragment description
+ (github pull #9616 from reowszer)
 
 ## Bug Fixes:
+  - Update RDKit_Book.rst
+ (github pull #7946 from johnmay)
+  - assignStereochemistry does not handle Atropisomers
+ (github issue #8108 from ricrogz)
+  - FindEigen3.cmake does not work with Eigen3 5.0
+ (github issue #8896 from lahwaacz)
+  - Incorrect SMARTS matching
+ (github issue #9064 from radchenkods)
+  - Change SSSR finding algorithm (fixes #9064)
+ (github pull #9105 from ricrogz)
+  - Tautomer insensitive hash v2, E/Z and stereocenter-preservation
+ (github pull #9128 from eloyfelix)
+  - Misplaced parentheses in shape code
+ (github pull #9222 from DavidACosgrove)
+  - ignoreAtomMapNumbers=True removes atom map numbers even when canonical=False, contradicting documentation
+ (github issue #9225 from zengkaipeng)
+  - Incorrect UFF Inversion term gradient for P/As/Sb/Bi centers
+ (github issue #9229 from scal444)
+  - Make setDoubleBondNeighborDirections() more consistent
+ (github pull #9239 from ricrogz)
+  - Extended fix for #9101
+ (github pull #9255 from RaulSofia)
+  - Heap-use-after-free in RDKit `cleanupStereoGroups` via duplicate CXSMILES stereo group atom index
+ (github issue #9259 from arthurscchan)
+  - Segfault when calling MolToSmiles on submol
+ (github issue #9270 from ricrogz)
+  - DrawText::setFontScale Atom Font Scaling Issue
+ (github issue #9280 from hdj-elixirsoftware)
+  - PgSQL: preserve toolchain LDFLAGS on macOS
+ (github pull #9285 from skearnes)
+  - Build: tag dev-only install rules with COMPONENT dev
+ (github pull #9287 from skearnes)
+  - Build: tag rdkitpython install rules with COMPONENT python
+ (github pull #9288 from skearnes)
+  - Fix BFGS gradient-convergence denominator for negative energies
+ (github pull #9298 from mooreneural)
+  - Regression in layout of reaction drawings.
+ (github issue #9301 from DavidACosgrove)
+  - Drawing SVG panels only sets background for first one
+ (github issue #9310 from DavidACosgrove)
+  - Fix STEREOANY (wavy bond) loss during InChI roundtrip
+ (github pull #9315 from rodyarantes)
+  - Build: forward-slash Python3_EXECUTABLE when generating rdkit-stubs
+ (github pull #9318 from skearnes)
+  - Some minor changes to GaussianShape
+ (github pull #9321 from DavidACosgrove)
+  - DrawMoleculeWithHighlights: RuntimeError: Cannot normalize a zero length vector
+ (github issue #9324 from vwe-ibm)
+  - CDXML reads of atropisomer don't run AssignStereochem
+ (github issue #9330 from pechersky)
+  - Catch a few more potential zero length vectors.
+ (github pull #9333 from DavidACosgrove)
+  - TautomerEnumerator.Canonicalize() raises pre-condition violation when `SetRemoveBondStereo(False)` on a molecule with atropisomer bond
+ (github issue #9338 from pechersky)
+  - Support ChemDraw abnormal valence import
+ (github pull #9348 from pechersky)
+  - CDXML reading has no support for cleaning NeedsClean atoms
+ (github issue #9354 from pechersky)
+  - CDXML reading doesn't retain Z/E bonds
+ (github issue #9356 from pechersky)
+  - Check OOB causing OSV-2022-1288
+ (github pull #9361 from thomp-j)
+  - rdRGroupDecomposition: error when using both allowMultipleCoresInSameMol and includeTargetMolInResults
+ (github issue #9363 from jonswain)
+  - RuntimeError while extracting a fragment from a molecule that cuts after an E/Z double bond
+ (github issue #9368 from MalteHolmer)
+  - Use the same libexpat as the current python when building
+ (github pull #9369 from bp-kelley)
+  - Remove duplicate experimental torsion entry
+ (github pull #9374 from nmaeder)
+  - fix rendering of mols with multiple highlights from PandasTools
+ (github pull #9377 from greglandrum)
+  - Fix race in MinimalLib test_substruct_library JS test
+ (github pull #9392 from emilyrrhodes)
+  - Aromaticity perception in polycyclic conjugated system
+ (github issue #9398 from nmaeder)
+  - Inconsistent stereochemistry of ring-bonds in BoundsMatrixBuilder
+ (github issue #9403 from kabu00002)
+  - Inconsistent bounds for 1-4 distances of 6-membered rings
+ (github issue #9404 from kabu00002)
+  - RDKit 2026.03.4: testDistGeomHelpers fails
+ (github issue #9406 from pavelToman)
+  - Fix 64-bit fingerprint bit ID truncation in AdditionalOutput on 32-bit targets
+ (github pull #9411 from gedeck)
+  - Rascal FindMCES crash when time out reached and maxFragSeparation set
+ (github issue #9418 from jrobsontull)
+  - Out-of-bounds read in Mol2 bond parser due to incorrect bounds check
+ (github issue #9421 from buyukakyuz)
+  - Fix maeparser warning suppression with GCC
+ (github pull #9429 from vedranmiletic)
+  - fragmentOnBonds: enfore unique bondIndices on input
+ (github pull #9430 from ptosco)
+  - Guard the BCUT2D test with RDK_HAS_EIGEN3
+ (github pull #9432 from vedranmiletic)
+  - Fix/cis-trans amide behaviour
+ (github pull #9434 from nmaeder)
+  - make GaussianShape build without SimDivPickers on big-endian
+ (github pull #9438 from mikedep333)
+  - rdGaussianShape throws exception with 2 LOBSTER compounds
+ (github issue #9441 from DavidACosgrove)
+  - Fix numpy dtype handling in the InfoTheory wrappers
+ (github pull #9443 from gratus907)
+  - Three small bugs
+ (github pull #9444 from vedranmiletic)
+  - Fixes for AI-found critical issues
+ (github pull #9450 from ricrogz)
+  - Fixes for AI-found high impact issues (1/2)
+ (github pull #9451 from ricrogz)
+  - Fixes for AI-found high impact issues (2/2)
+ (github pull #9452 from ricrogz)
+  - Bounds matrix: Extra squish for atoms at non-squish bonds
+ (github issue #9461 from kabu00002)
+  - fixes bug in RandomizeActivities when shuffle is false
+ (github pull #9463 from greglandrum)
+  - CML Writer atom parity problem
+ (github issue #9464 from pemsley)
+  - Fixes for AI-found medium impact issues (C++ code)
+ (github pull #9466 from ricrogz)
+  - Change of behaviour in fragmentOnBonds between 2026.03.4 and master
+ (github issue #9468 from DavidACosgrove)
+  - MMFF Minimization fails to parametrize cyclophosphazene
+ (github issue #9473 from scal444)
+  - support building with boost 1.92.0
+ (github pull #9494 from cho-m)
+  - Fix bug with basic substructure highlighting in the IPythonConsole code
+ (github pull #9495 from greglandrum)
+  - Fix maeparser includes declaration
+ (github pull #9496 from ricrogz)
+  - ROMol Move Constructor Leaks
+ (github issue #9504 from scal444)
+  - CIPLabeler: backport "recent" fixes from https://github.com/SiMolecule/centres
+ (github pull #9516 from ricrogz)
+  - Canonical tautomer tie-break is systematically biased against stereochemistry (acetoin enantiomers merge)
+ (github issue #9518 from guillaume-osmo)
+  - Fix/erronous return in ff contributions
+ (github pull #9523 from nmaeder)
+  - Fix build issue with TBB in debug builds
+ (github pull #9532 from ricrogz)
+  - Fix Ubsan Errors
+ (github pull #9536 from DavidACosgrove)
+  - CIP labeler: fix Mancude calculation
+ (github pull #9561 from ricrogz)
+  - Fix pickling issue when atoms < 256 and bonds > 255
+ (github pull #9563 from ricrogz)
+  - Correctly handle recursive queries in mol.GetAtomsMatchingQuery()
+ (github pull #9564 from greglandrum)
+  - Fix pandas version parsing in PandasPatcher and guard a cairo-only test
+ (github pull #9566 from cdvonbargen)
+  - Fixes for emscripten linking
+ (github pull #9572 from fxcoudert)
+  - Fix a couple of bugs in DCLV GetSurfacePoints() function
+ (github pull #9574 from greglandrum)
+  - CIP labeler: some bug fixing and refactoring
+ (github pull #9577 from ricrogz)
+  - Use available CPU count in testThreads
+ (github pull #9582 from WilleBell)
+  - Tautomerization of macrocycle with in-ring STEREOANY double bond converts to STEREONONE
+ (github issue #9583 from pechersky)
+  - Depiction code doesn't recognize AtomAtomicNum as a list query
+ (github issue #9607 from bp-kelley)
+  - Consider multiple bond breakages in fragmentOnBonds
+ (github pull #9630 from ricrogz)
 
 ## Cleanup work:
-- Awful enum reflection macros were replaced with Better Enums
+  - style: renormalize EOL
+ (github pull #8056 from e-kwsm)
+  - Normalize rings
+ (github pull #9208 from ricrogz)
+  - Do deprecations for 2026.09 release
+ (github pull #9213 from greglandrum)
+  - Cleanup/get atoms and bonds
+ (github pull #9243 from greglandrum)
+  - Refactor to stop using iterator definitions in types.h
+ (github pull #9275 from ricrogz)
+  - refactor: improve readability and maintainability of AAP similarity code
+ (github pull #9277 from rezabagher)
+  - Clean up `DistGeomHelpers` tests
+ (github pull #9320 from nmaeder)
+  - Fix DistGeomHelpers tests on arm64
+ (github pull #9328 from tadhurst-cdd)
+  - Remove unused imports from python tests
+ (github pull #9336 from nmaeder)
+  - Refactor BoundsMatrixBuilder
+ (github pull #9337 from kabu00002)
+  - Trim heavy includes from public headers (Eigen/Dense, boost/format)
+ (github pull #9341 from skearnes)
+  - Fix latent -Wdeprecated-copy in Seed and SubstructTerm
+ (github pull #9352 from skearnes)
+  - Replace trivial Boost usages with standard-library equivalents
+ (github pull #9371 from skearnes)
+  - Make public C++ headers self-contained
+ (github pull #9372 from skearnes)
+  - Cleanup: Remove SVN leftovers
+ (github pull #9379 from nmaeder)
+  - remove a couple of compiler warnings when compiling with -fhardened
+ (github pull #9385 from greglandrum)
+  - Speedup testDGeomHelpers
+ (github pull #9388 from nmaeder)
+  - Removed redundant code
+ (github pull #9389 from kabu00002)
+  - Fix flaky DiversityPickerTests.test3.
+ (github pull #9395 from emilyrrhodes)
+  - some cleanups of the SimDivPickers tests
+ (github pull #9397 from greglandrum)
+  - make sure embedding runs in tests have RNG seeds set
+ (github pull #9409 from greglandrum)
+  - Refactoring, bug fixes, and cleanup of setTopolBounds()
+ (github pull #9412 from greglandrum)
+  - Fix leaks in 2 tests
+ (github pull #9435 from ricrogz)
+  - Address some "unused-but-set" warnings
+ (github pull #9439 from ricrogz)
+  - Refactor multithread suppliers
+ (github pull #9462 from ricrogz)
+  - Fix harmless test issues found by ASAN
+ (github pull #9506 from scal444)
+  - Restore stereo mode after validation tests
+ (github pull #9507 from scal444)
+  - Enable numpy's "modern" API
+ (github pull #9510 from ricrogz)
+  - CIPLabeler: remove the PairList integer mechanism
+ (github pull #9515 from ricrogz)
+  - Allow RDKit builds with hidden symbol visibility
+ (github pull #9538 from d-b-w)
+  - Fix potential usage of uninitialized values in DrawMol
+ (github pull #9550 from ricrogz)
+  - Some minor clean ups
+ (github pull #9551 from ricrogz)
+  - Modernize a few loops in Forcefield.cpp
+ (github pull #9557 from nmaeder)
+  - Improve finding of expat headers
+ (github pull #9573 from fxcoudert)
+  - Adjust distdriver_() return type
+ (github pull #9576 from fxcoudert)
+  - Add a missing include, remove duplicated geometry tests, and link the contributing guide
+ (github pull #9612 from skearnes)
+  - ensure uint8_t is defined
+ (github pull #9618 from rvianello)
+
+
+## Code removed in this release:
+- The version of hanoiSort() that takes raw pointers has been removed. Please use
+  the version that takes std::span and std::vector.
+- `Chirality::StereoInfo::NOATOM` (C++) and `Chem.StereoInfo.NOATOM` (Python) have
+  been removed. Please use `Atom::NOATOM` and `Chem.Atom.NOATOM`.
+
+## Deprecated code (to be removed in a future release):
+- The PropertyMol class in python has been deprecated. Use a normal Chem.Mol and
+  the function
+  Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps) to ensure
+  the properties you are interested in are pickled.
+- The cmake functionality that automatically downloads and installs the Eigen
+  library during RDKit builds will be removed in a future release. Users who are
+  building the RDKit themselves and who want to use Eigen will need to install
+  Eigen themselves.
+- The DbCLI code (found in Projects/DbCLI) has been deprecated and will be removed in the next release.
+- The python package ML.MLUtils has been deprecated and will be removed in the
+  next release.
+- The python package Chem.MolDb has been deprecated and will be removed in the
+  next release.
+- The python package Chem.Fingerprints has been deprecated and will be removed
+  in the next release.
+- The python package Chem.fmcs has been deprecated and will be removed in the
+  next release. The C++ implementation in Chem.rdFMCS is more advanced and is
+  being maintained.
+  
+
+
+
+
+# Release_2026.03.1
+(Changes relative to Release_2025.09.1)
+
+## Acknowledgements
+(Note: I'm no longer attempting to manually curate names. If you would like to
+see your contribution acknowledged with your name, please set your name in
+GitHub)
+
+Jakub Adamczyk, Rody Arantes, Kevin Boyd, Jessica Braun, Katharina Buchthal,
+Jackson Burns, Chi Cheng, David Cosgrove, Andrew Dirksen, Sergey Fedorov, Justin
+Gullingsrud, Tad Hurst, Lauriane Jacot-Descombes, Gareth Jones, Eisuke
+Kawashima, Brian Kelley, Joos Kiener, Jimmy Kromann, Phong Lam, Niels Maeder,
+Josh A. Mitchell, Dan Nealschneider, Yakov Pechersky, Patrick Penner, Paul
+Pillot, Rachael Pirie, Eliot Ragueneau, Max Rietmann, Pat Riley, Ricardo
+Rodriguez, Lukas Sigmund, Anton Siomchen, Raul Sofia, Matt Swain, Paolo Tosco,
+Ivan Tubert-Brohman, Philip Ullmann, Chris Von Bargen, Rachel Walker, Nic Zonta,
+空酱, dkranthi221, EvaSnow, Pavel, stephenting22, Paul, paconius, spparel,
+wszqkzqk, Diogo, dehaenw
+
+## Highlights
+- A significant number of known SMILES canonicalization problems were resolved.
+- It's now possible to provide your own matching functions to supplement or
+  replace the defaults when doing substructure matching.
+- An experimental new implementation of shape-based alignment using Gaussians.
+- Improvements to the molecular templates for 2D depiction and handling of
+  macrocycles in the templates.
+
+## Backwards incompatible changes:
+- The `Dict` class (and therefore all the properties interfaces) has been updated
+  to `std::string_view` keys. This is transparent to the Python interfaces,
+  but some C++ class might have to be updated.
+- Simple AND queries are now merged into atoms. E.g. `[C&+]` now produces the
+  the same result as `[C+]` when parsed as SMARTS.
+- Molecules which do not have potential chiral centers or stereobonds will no
+  longer have the "_CIPRank" atom property set by default. If you want to
+  force the calculation of pseudo-CIP ranks, you can call
+  `Chem.ComputeAtomCIPRanks()`. Note that if you just want a symmetry-aware
+  canonical ranking of the atoms in a molecule, it is more efficient to use
+  `Chem.CanonicalRankAtoms(mol, breakTies=False)`.
+- The behavior of H removal has changed slightly: hydrides will no longer removed
+  by default, as this changes the global charge of the mol.
+- `MolToSmarts()` no longer adds implicit hydrogens to atoms without queries. The
+  one exception to this is for chiral atoms, which will still have an implicit H
+  added if present.
+- Molecules no longer have a `__computedProps` property by default. The property
+  is added whenever it's needed. The property is considered private (as
+  indicated by the leading underscores) and shouldn't be used in client code,
+  but if your code relies on its presence in molecules, you may need to check
+  for it and add it yourself.
+- `RWMol::addBond()` no longer removes RingInfo from the molecule, but it does
+  clear the property cache of the begin and end atoms. This does not affect the
+  general rule that molecules should be sanitized after adding/removing bonds.
+- The algorithm to canonicalize double bonds in SMILES output has changed to
+  address a potential issue that could alter stereo. As a result, SMILES of
+  mols contaning stereo bonds may have changed.
+- The Query infrastructure now uses std::function instead of function pointers
+  for the DataFunc and MatchFunc. This does not affect Python.
+- The results of the `Kekulize()` function are now, by default, no longer
+  dependent on atom/bond ordering in the molecule. Additionally, the C++ API for
+  `MolOps::Kekulize()`, `MolOps::KekulizeIfPossible()` and
+  `MolOps::KekulizeFragment()` has been changed: these all now accept an
+  optional argument toggling the canonical Kekulization.
+
+## New Features and Enhancements:
+  - MolFromSmiles scales quadratically with chain length
+ (github issue #8776 from i-tub)
+  - Add extract mol fragment api
+ (github pull #8811 from bp-kelley)
+  - Allow Multiple Core Hits in the Same Molecule in RGroupDecomposition
+ (github pull #8813 from DavidACosgrove)
+  - Merge simple AND queries onto atoms.
+ (github pull #8830 from ricrogz)
+  - Implement a mechanism to patch .pyi files as proposed in #8749
+ (github pull #8835 from ptosco)
+  - allow default radii in the DCLV calculation
+ (github pull #8836 from greglandrum)
+  - Address #8840 by implementing dpi parameter in PandasTools.SaveXlsxFromFrame()
+ (github pull #8841 from ptosco)
+  - Add safeSetattr to more params / options objects
+ (github pull #8842 from nmaeder)
+  - add Reaction From Smiles python wrapper
+ (github pull #8843 from RPirie96)
+  - Incremental synthon search
+ (github pull #8855 from jgullingsrud)
+  - Use properties in the MolDrawOptions python wrappers to make setting/getting colours easier
+ (github pull #8857 from greglandrum)
+  - Minor docstring tweak.
+ (github pull #8860 from DavidACosgrove)
+  - Move some fields and methods from AtomPDBResidueInfo to base class
+ (github pull #8863 from rachelnwalker)
+  - set up performance benchmarks
+ (github pull #8865 from bddap)
+  - [CONTRIB]: Freewilson now keeps the coordinates passed in
+ (github pull #8868 from bp-kelley)
+  - add more benchmarking
+ (github pull #8878 from bddap)
+  - Improve `DetermineBonds` and `DetermineBondOrders` performance
+ (github pull #8888 from ChiCheng45)
+  - added new attributes for scsr template as per BIOVIA doc 2023
+ (github pull #8911 from tadhurst-cdd)
+  - Allow using generators for similarity maps
+ (github pull #8912 from greglandrum)
+  - Return original molecule from StereoisomerEnumerator when no unspecified stereocenters are available
+ (github pull #8924 from phonglam3103)
+  - Add function to compute shape scores without overlay.
+ (github pull #8950 from DavidACosgrove)
+  - expose Bond::invertChirality() to Python
+ (github pull #8951 from paconius)
+  - Add a couple of utility functions for working with flat matrices
+ (github pull #8955 from nmaeder)
+  - Add test to watch the state of canonicalization problems reported in #8775
+ (github pull #8958 from ricrogz)
+  - Allow Hs to be ignored in the RMSD alignment functions
+ (github pull #8976 from greglandrum)
+  - Embed Parameters to JSON
+ (github pull #8977 from nmaeder)
+  - Allow spaces and special chars in SCSR fullname attrs
+ (github pull #8982 from tadhurst-cdd)
+  - Allow H removal to be skipped in ShowFeats.py
+ (github pull #8986 from greglandrum)
+  - some optimizations of AlignPoints()
+ (github pull #8987 from greglandrum)
+  - Allow adding custom atom and bond matcher functions for substructure searching
+ (github pull #8994 from greglandrum)
+  - Support serializing/deserializing FP generators to JSON
+ (github pull #9000 from greglandrum)
+  - Stop writing so many atom properties to cxsmiles
+ (github pull #9002 from greglandrum)
+  - Performance improvement: Implement buffered reading for SDMolSupplier
+ (github pull #9010 from RaulSofia)
+  - Allow molzip to position fragments when joining them
+ (github pull #9021 from greglandrum)
+  - Improve POPCNT optimization flag handling to build on other arches like riscv64 and loong64
+ (github pull #9029 from wszqkzqk)
+  - Read SD property names till the last '>'
+ (github pull #9047 from ricrogz)
+  - cleanup of stereogroups and wedges for non-chiral sites
+ (github pull #9051 from tadhurst-cdd)
+  - Store CIP-ranked anchors after CIP labeling.
+ (github pull #9056 from ricrogz)
+  - Gaussian shape overlays
+ (github pull #9095 from DavidACosgrove) 
+  - Exclude Zero order bonds from FindRingFamilies() and add arguments for includeDativeBonds, includeHydrogenBonds
+ (github pull #9118 from ricrogz)
+  - Deterministic kekulize, independent of atom and bond order
+ (github pull #9125 from pechersky)
+  - Add explicit operator= and copy c'tors to Transform3D and its base classes.
+ (github pull #9133 from DavidACosgrove)
+  - Add RDLog::CaptureLog for capturing log messages
+ (github pull #9138 from cdvonbargen)
+  - Add MolFromInchiAndAuxInfo to restore original atom order from AuxInfo
+ (github pull #9158 from rodyarantes)
+  - Accept non-kekulisable molecules in drawMols3D.
+ (github pull #9167 from DavidACosgrove)
+  - Follow up to PR #8968
+ (github pull #9168 from ricrogz)
+  - Add 'k' extension to SMARTS to support ringsize queries
+ (github pull #9172 from greglandrum)
+  - Support double* in Transform3D::TransformPoint
+ (github pull #9176 from DavidACosgrove)
+  - Switch to using SMARTS for 2D depiction templates
+ (github pull #9179 from ZontaNicola)
+  - Adjust lower bounds to allow intramolecular H-Bonds
+ (github pull #9188 from kabu00002)
+  - [bot] Update molecular templates header file
+ (github pull #9193 from github-actions[bot])
+  - useChirality support in MinimalLib (RDKit.js) on mol.get_substruct_matches
+ (github pull #9197 from ptosco)
+  - simple substructure search optimization
+ (github pull #9201 from greglandrum)
+  - Enable templating for macrocycles
+ (github pull #9203 from ZontaNicola)
+  - [bot] Update molecular templates header file
+ (github pull #9205 from github-actions[bot])
+
+## Documentation:
+  - Extra documentation for EnumerateLibraries
+ (github pull #8909 from DavidACosgrove)
+  - Update installation instructions for building RDKit from source for macOS 
+ (github pull #8928 from phonglam3103)
+  - Fixed Typo in Getting Started Docs
+ (github pull #8947 from PatrickPenner)
+  - Update deprecation messages for valence methods
+ (github pull #9050 from philipullmann)
+  - fix the python docs for CanonicalRankAtomsInFragment
+ (github pull #9087 from greglandrum)
+  - Confusing Deprecation Warning regarding GetImplicitValence
+ (github issue #9117 from kienerj)
+  - Update The SSSR Problem `GetSSSR` Documentation
+ (github pull #9121 from JacksonBurns)
+
+## Bug Fixes:
+  - rdShapeAlign is sensitive to starting conformation
+ (github issue #8513 from priley-vv)
+  - Hydrides in organometallics removed when parsing
+ (github issue #8726 from spparel)
+  - CSharp wrapper fails to build on Linux
+ (github issue #8801 from jones-gareth)
+  - Setting `maxAttempts` vs `maxIterations` in `EmbedMolecule`
+ (github issue #8807 from j-adamczyk)
+  - Allowed list atoms should be read as dummy atoms
+ (github issue #8820 from cdvonbargen)
+  - Aromaticity perception with list queries depends on ordering of atoms
+ (github issue #8823 from greglandrum)
+  - Install expat lib in static builds
+ (github pull #8832 from ricrogz)
+  - Allow labeled atoms to have working queries
+ (github pull #8849 from bp-kelley)
+  - A fix and some refactoring for substructure highlighting in notebooks
+ (github pull #8851 from greglandrum)
+  - use bond labels in the ranking in MolFragmentToSmiles
+ (github pull #8861 from greglandrum)
+  - Multiple absolute stereo groups shouldn't be allowed on a single mol
+ (github issue #8873 from rachelnwalker)
+  - Calling atom.SetQuery(None) segfaults
+ (github issue #8877 from bp-kelley)
+  - Whitespace mangled in `GetPropsAsDict()`
+ (github issue #8890 from Yoshanuikabundi)
+  - Partial fix to a problem with implicit Hs being written to SMARTS
+ (github pull #8893 from greglandrum)
+  - Unrecognized attachment points in synthon library results in broken molecules
+ (github issue #8898 from jgullingsrud)
+  - Change docs in Python EmbedMultipleConfs.
+ (github pull #8900 from DavidACosgrove)
+  - CXSmiles strips away isotopes
+ (github issue #8906 from bp-kelley)
+  - Atom properties as SDF file data break if the array is too long
+ (github issue #8918 from bp-kelley)
+  - Unable to build any rdkit >= 2025.3.6, when RDK_BUILD_DESCRIPTORS3D=OFF
+ (github issue #8922 from asiomchen)
+  - Ignore whitespace when patching RapidJSON
+ (github pull #8927 from ricrogz)
+  - Fixes a bug with chirality perception of T-shaped centers in very large rings
+ (github pull #8930 from greglandrum)
+  - Fixes for nontetrahedral stereo parsing from SMILES/SMARTS
+ (github pull #8932 from greglandrum)
+  - Allow abbreviations without XBonds
+ (github pull #8933 from greglandrum)
+  - SVG exports of bicolor solid wedge bound not working with stroke-width
+ (github issue #8936 from EliotRagueneau)
+  - Handle chiral atoms with 2 hydrogens in SCSR parser
+ (github pull #8939 from tadhurst-cdd)
+  - Fix potential iterator invalidation
+ (github pull #8944 from rietmann-nv)
+  - N#N=O and O=N#N parse to different mol
+ (github issue #8945 from dehaenw)
+  - Valence error when parsing SCSR
+ (github pull #8948 from tadhurst-cdd)
+  - Modern stereo perception: Smiles stereochemistry inversion at rings
+ (github issue #8956 from d-b-w)
+  - Small fix in ring stereo/canonicalization
+ (github pull #8962 from ricrogz)
+  - Stereo bond inversion in SMILES Writer canonicalization
+ (github issue #8965 from ricrogz)
+  - stop ignoring confId in CalcMolDescriptors3D()
+ (github pull #8967 from greglandrum)
+  - Valence error in scsr temlates for nitro and metal complexes
+ (github pull #8969 from tadhurst-cdd)
+  - Atropisomer bond is found in N-S(=O)C system
+ (github issue #8973 from pechersky)
+  - Incorrect hydrogen bond acceptor count for N-heterocycles
+ (github issue #8997 from stephenting22)
+  - SynthonSpace Substructure search misses some hits
+ (github issue #9007 from DavidACosgrove)
+  - SynthonSpace Substructure search misses a hit - Mk2
+ (github issue #9009 from DavidACosgrove)
+  - SDMolSupplier enters an infinite loop if number of SGroups is incorrect
+ (github issue #9014 from ricrogz)
+  - Invalid sulfonamide SMARTS in FragmentDescriptors.csv
+ (github issue #9018 from scal444)
+  - Hs labeled implicit or explicit depending on presence of 3D conformer. Chem.RemoveHs differs from MolFromMolBlock removeHs
+ (github issue #9020 from diogomart)
+  - Tversky for zero prototype string with alpha=1 and beta=0 returns incorrect output
+ (github issue #9033 from DrrDom)
+  - SIGSEGV in rdFMCS.FindMCS when params.StoreAll = True
+ (github issue #9034 from kuzp)
+  - BestAlignmentParams does not compile on macos due to clang issues
+ (github issue #9041 from pechersky)
+  - CXSMILES: do not add separators for unserializable Substance Groups
+ (github pull #9048 from ricrogz)
+  - Prevent CIP labels of bonds from being calculated twice.
+ (github pull #9052 from ricrogz)
+  - added FABS to test for issue #4364
+ (github pull #9053 from tadhurst-cdd)
+  - Fix removing (non)redundant bond dir specs when exporting SMILES
+ (github pull #9066 from ricrogz)
+  - Get things working with numpy 2.4 and pandas 3.0
+ (github pull #9072 from greglandrum)
+  - Chemdraw build fails on Big-endian: `cs_swapBytes.h: error: parse error in template argument list`
+ (github issue #9077 from barracuda156)
+  - Another canonicalization fix
+ (github pull #9082 from ricrogz)
+  - CopyMolSubset silently rewires bonds when bondIndices reference atoms not in atomIndices
+ (github issue #9084 from mcs07)
+  - CopyMolSubset ignores bondIndices when all atoms are included
+ (github issue #9088 from mcs07)
+  - Fix SMARTS for the strict definition of rotatable bonds
+ (github pull #9096 from brje01)
+  - SDMolSupplier length/indexing regression in 2025.09.5 when "$$$$\n" crosses 64KiB chunk boundary
+ (github issue #9101 from kongexp)
+  - Cannot build JS bindings with MCS option enabled.
+ (github pull #9110 from papillot)
+  - DetermineBonds fails for thiolate
+ (github issue #9114 from LaurianeJD)
+  - when shifting double bonds in tautomerization, set double bond stereo to STEREOANY
+ (github pull #9119 from pechersky)
+  - Fix link failure on macOS caused by AGL framework injection in Qt
+ (github pull #9139 from cdvonbargen)
+  - Pyrrole molblock with explicit H is not read due to kekulization error
+ (github issue #9140 from pechersky)
+  - ETKDGv3 generating 90 degree twisted amides
+ (github issue #9143 from dkranthi221)
+  - PR #9082 breaks MolFragmentToSmarts()
+ (github issue #9144 from ricrogz)
+  - PandasTools.SaveXlsxFromFrame is ignoring the remaining data in the dataframe when writing the .xlsx file
+ (github issue #9151 from lmsigmund)
+  - DistGeom: disulfide pattern matches non-disulfide *S-S* (e.g., disulfite)
+ (github issue #9165 from kabu00002)
+  - DistGeom: bounds get overwritten
+ (github issue #9166 from kabu00002)
+  - Fix typo in _calculateBeta: check nb1 instead of nb2 twice
+ (github pull #9202 from evasnow1992)
+
+## Cleanup work:
+  - style: apply readability-braces-around-statements
+ (github pull #8136 from e-kwsm)
+  - Change extern types to static consts
+ (github pull #8765 from cdvonbargen)
+  - run clang-tidy and clang-format on the chemdraw files
+ (github pull #8837 from greglandrum)
+  - Use std::string_view for property keys
+ (github pull #8844 from ricrogz)
+  - Refactor iostreams includes
+ (github pull #8846 from ricrogz)
+  - Minor refactor of the python wrappers
+ (github pull #8847 from ricrogz)
+  - Propagate using string_view as property names
+ (github pull #8858 from ricrogz)
+  - Switch from using RapidJSON to Boost::JSON for MolInterchange
+ (github pull #8859 from greglandrum)
+  - Do not add explicit Hs in assignChiralTypesFromMolParity
+ (github pull #8872 from ricrogz)
+  - make Point2D and Point3D constexpr
+ (github pull #8882 from greglandrum)
+  - Fix for issue with deprecated boost functions for MacOS build from source
+ (github pull #8929 from RPirie96)
+  - Do not add a `__computedProps` property to molecules when initializing them
+ (github pull #8931 from greglandrum)
+  - Do not reset the ringInfo information when adding bonds to RWMol
+ (github pull #8934 from greglandrum)
+  - A bunch of modernization of the ShapeHelpers code
+ (github pull #8954 from greglandrum)
+  - Minor clean up in SMILES Writing double bond canonicalization
+ (github pull #8971 from ricrogz)
+  - Refactor atomVisitOrders and bondVisitOrders in SMILES Writer canonicalization
+ (github pull #8972 from ricrogz)
+  - Convert graphmolMolOpsTest to catch2
+ (github pull #8978 from ricrogz)
+  - Stop using raw pointers in the canonicalization interface
+ (github pull #8990 from greglandrum)
+  - Some more cleaning up in SMILES Writing
+ (github pull #8991 from ricrogz)
+  - Converts testSubgraph2 to catch
+ (github pull #9003 from ricrogz)
+  - Convert smiTest1 to catch
+ (github pull #9004 from ricrogz)
+  - Last leak fixes for 2025!
+ (github pull #9006 from ricrogz)
+  - move molzip to its own file
+ (github pull #9013 from greglandrum)
+  - Convert testMolSupplier to catch2
+ (github pull #9015 from ricrogz)
+  - Fix deprecated literal operators and macro redefinition warnings for modern compilers
+ (github pull #9055 from cdvonbargen)
+  - Move some more tests over to catch2
+ (github pull #9058 from greglandrum)
+  - Transform::SetRotationFromQuaternion takes const.
+ (github pull #9063 from DavidACosgrove)
+  - The precondition in Bond::getOtherAtomIdx() is redundant
+ (github pull #9092 from ricrogz)
+  - Modernize loops and clean up ring finding
+ (github pull #9098 from ricrogz)
+  - Further refactoring in SSSR finding
+ (github pull #9104 from ricrogz)
+  - Hide data representation inside RDKit::Dict
+ (github pull #9113 from bddap)
+  - Fix some minor annoyances in Python tests
+ (github pull #9132 from ricrogz)
+  - Small refactor before PR #8968 follow up
+ (github pull #9135 from ricrogz)
+  - Add suppresions for AppleClang and ChemDraw
+ (github pull #9147 from bp-kelley)
+  - More refactoring in Canon.cpp
+ (github pull #9155 from ricrogz)
+  - switch the Query infrastructure to use std::function instead of function pointers
+ (github pull #9169 from greglandrum)
+  - Leak fixes for 2026.03.1
+ (github pull #9198 from ricrogz)
+
+## Code removed in this release:
+
+## Deprecated code (to be removed in a future release):
+- The version of hanoiSort() that takes raw pointers has been deprecated. Please use
+  the version that takes std::span and std::vector.
+- `Chirality::StereoInfo::NOATOM` (C++) and `Chem.StereoInfo.NOATOM` (Python) have
+  been deprecated in favor of `Atom::NOATOM` and `Chem.Atom.NOATOM`.
+
+# Release_2025.09.1
+(Changes relative to Release_2025.03.1)
+
+## Acknowledgements
+(Note: I'm no longer attempting to manually curate names. If you would like to
+see your contribution acknowledged with your name, please set your name in
+GitHub)
+
+Jakub Adamczyk, Chris Von Bargen, Jason Biggs, Joshua Black, J.B. Brown, Anna
+Brünisholz, Kevin Boyd, Filip Chmielewski, Michael Cho, Brian Cole, David
+Cosgrove, Nia Dickson, Maria Dolotova, Genevieve Evans, Hussein Faara, Eloy
+Félix, Peter Gedeck, Noah Herrington, Tad Hurst, Eisuke Kawashima, Kevin
+Keating, Brian Kelley, Jakub Klinkovský, Patrick Kunzmann, Niels Maeder, Mark
+Mackey, Jeremy Monat, Dan Nealschneider, Axel Pahl, Yakov Pechersky, Rachael
+Pirie, Shashir Reddy, Vandan Revanur, Ricardo Rodriguez, Eric Taw, Paul
+Thiessen, Caleb Thomas, Paolo Tosco, Inwan Yoo, badisa, dehaenw, dpdoughe,
+getuem, InvincibleZZH, jdavies-nurix, Kacper-Kozubowski, paconius, rwalroth,
+Saul, Stephen, yuri@FreeBSD
+
+## Highlights
+- We have added a parser for the self-contained sequence representation (SCSR) file format.
+- There is an updated parser for the CDXML file format and a new parser for CDX files
+- Multiple improvements to the shape-based alignment code have been made.
+
+## Backwards incompatible changes:
+- atom maps on dummy atoms are now always used in the calculation of canonical
+  atom ranks.
+- 2D coordinate generation may produce different results for some molecules due
+  to a change in the way the atom ordering is computed in the depiction code.
+- The `includeRingMembership` argument to `GetMorganAtomInvGen()` is now mandatory.
+  Previously, the default value was False.
+- Default ET-version in `ForceFields::CrystalFF::getExperimentalTorsions()` is
+  changed from 1 to 2.
+
+## New Features and Enhancements:
+  - switch to C++20
+ (github pull #8039 from greglandrum)
+  - Add SCSR parsing to RDKit
+ (github pull #8147 from tadhurst-cdd)
+  - support clearPropertyCache() on ROMol and Atom
+ (github issue #8241 from greglandrum)
+  - Speed up GetProp Python keyerrors
+ (github pull #8372 from d-b-w)
+  - Expose reading/writing PNG metadata to CFFI and MinimalLib
+ (github pull #8381 from ptosco)
+  - add property to indicate when a CIP calculation has been done
+ (github issue #8396 from greglandrum)
+  - Bump MaeParser version to 1.3.2
+ (github pull #8404 from ptosco)
+  - Moving towards getting all tests to pass when using the new stereo code
+ (github pull #8409 from greglandrum)
+  - Enable the chiral flag on enumerated isomers
+ (github pull #8410 from ricrogz)
+  - Change default ETversion.
+ (github pull #8414 from DavidACosgrove)
+  - Support pickling Shape inputs
+ (github pull #8434 from DavidACosgrove)
+  - add function to overwrite __setattr__ to only accept valid arguments
+ (github pull #8448 from nmaeder)
+  - ShapeInput from subset of atoms in molecule
+ (github pull #8449 from DavidACosgrove)
+  - add StereoGroup.getBonds() to Python wrapper
+ (github pull #8451 from greglandrum)
+  - add quick H-H bond removal to connectTheDots
+ (github pull #8452 from greglandrum)
+  - Protect Python DrawOptions from bad attributes.
+ (github pull #8453 from DavidACosgrove)
+  - Add a custom CXSMILES feature to indicate Zero Order Bonds
+ (github pull #8454 from ricrogz)
+  - Add the safeSetattr to the rdMolFiles param objects
+ (github pull #8457 from nmaeder)
+  - Method to remove enhanced stereo from an atom
+ (github issue #8467 from jdavies-nurix)
+  - Add Synthon space hit filters
+ (github pull #8473 from DavidACosgrove)
+  - Set default Eigen3 version to 3.4.0
+ (github pull #8477 from pechersky)
+  - A couple optimizations to when the ring finding code is called
+ (github pull #8482 from greglandrum)
+  - Allow single/double bonds to match aromatic in substructure search
+ (github issue #8485 from PaulThiessen)
+  - improve operator<< for stereogroups
+ (github pull #8489 from greglandrum)
+  - Print the version of InChI software being supported in RDKIt
+ (github issue #8508 from glevans)
+  - Explain DrawArrow and rawCoords=True
+ (github pull #8517 from bertiewooster)
+  - add support for allene- and cumulene-like structures to KDG
+ (github pull #8518 from greglandrum)
+  - allow limiting the  number of stereo groups to process
+ (github pull #8541 from tadhurst-cdd)
+  - Replace incorrect Freetype cmake flags with correct ones
+ (github pull #8543 from ptosco)
+  - Add missing default values to docker-compose configuration
+ (github pull #8544 from ptosco)
+  - Avoid a large number of warnings when building MinimalLib with emscripten
+ (github pull #8545 from ptosco)
+  - Add a "time out" to determineBondOrders
+ (github pull #8548 from ricrogz)
+  - rdkit-targets.cmake now uses cmake package names for external libraries instead of absolute paths
+ (github pull #8552 from KevKeating)
+  - Support Ctrl+C in determineBondOrders
+ (github pull #8557 from ricrogz)
+  - Cpp enumerate stereoisomers
+ (github pull #8563 from DavidACosgrove)
+  - Bump maeparser to 1.3.3 (fixes #8525)
+ (github pull #8580 from ricrogz)
+  - CIP labeler: attempt to resolve "easy" stereo centers first
+ (github pull #8582 from ricrogz)
+  - Allow creation of bond-only stereogroups from Python
+ (github issue #8584 from paconius)
+  - Make assignCIPLabels Ctrl+c interruptable
+ (github pull #8589 from ricrogz)
+  - Expose the onlyWedgeFlags parameter to SWIG ClearSingleBondDirFlags
+ (github pull #8600 from ptosco)
+  - Add option to draw all CIP codes in DrawMol.cpp
+ (github pull #8609 from paconius)
+  - Update SMARTS parsing syntax error to include bad token position
+ (github issue #8612 from whosayn)
+  - ChemDraw Document and read/write support for the RDKit
+ (github pull #8620 from bp-kelley)
+  - Expose CDX support to FileParsers and ChemDraw to SWIG
+ (github pull #8681 from bp-kelley)
+  - Add the useRingTemplates option to generateDepictionMatching2DStructure
+ (github pull #8688 from ricrogz)
+  - Assign COST=100 to PgSQL functions during CREATE FUNCTION rather than leaving unspecified
+ (github issue #8711 from dpdoughe)
+  - DCLV updates
+ (github pull #8756 from RPirie96)
+  - Document Options in RGroupDcompose and other minor docs fixes
+ (github pull #8757 from badisa)
+  - Fix non matchine if(x) end(x) statement
+ (github pull #8769 from bp-kelley)
+  - support bond property lists in SDF
+ (github pull #8778 from greglandrum)
+  - Implement new drawingExtentsInclude MolDrawOption
+ (github pull #8783 from ptosco)
+  - Render all ROMol objects as images during export using PandasTools.SaveXlsxFromFrame
+ (github issue #8793 from NoahHerrington)
+  - update default ET version to 2 in getExperimentalTorsions
+ (github pull #8798 from nmaeder)
+  - allow custom shape points
+ (github pull #8799 from greglandrum)
+  - Stop External/rapidjson-1.1.0 and Code/RDGeneral going to ${CMAKE_SOURCE_DIR}
+ (github issue #8809 from jblack-mestre)
+  - Return draw coords
+ (github pull #8815 from ptosco)
+  - Patch RapidJSON to make sure it builds on all platforms
+ (github pull #8818 from ptosco)
+
+## Bug Fixes:
+  - MHFP package error: all Bulk functions fail to execute in Python
+ (github issue #3102 from stewu5)
+  - Can't roundtrip CHEMBL4080644 through SMILES
+ (github issue #5078 from greglandrum)
+  - SMILES canonicalization not idempotent
+ (github issue #5124 from getuem)
+  - GetAtomConjGrpIdx documentation indicates it returns a signed int, but actually returns unsigned int
+ (github issue #7112 from rwalroth)
+  - GETAWAY descriptors seem nondeterministic
+ (github issue #7264 from j-adamczyk)
+  - Possible Off-by-One Bug in the ERG Implementation
+ (github issue #8201 from apahl)
+  - order dependence in tautomer hash
+ (github issue #8205 from greglandrum)
+  - Multithreaded mol reader can hang when not iterating through the whole file
+ (github issue #8284 from bp-kelley)
+  - Chem.MolToSmiles: rootedAtAtom option not working properly with multiple fragments
+ (github issue #8327 from iwyoo)
+  - RWMol::insertMol does not update _ringStereoOtherAtom
+ (github issue #8379 from greglandrum)
+  - Fix SynthonSpace build when RDK_USE_BOOST_SERIALIZATION is not defined
+ (github pull #8380 from ptosco)
+  - add correct export to SynthonSpace.h
+ (github pull #8399 from greglandrum)
+  - Do not free sslib until patternFpArray is still needed by the test
+ (github pull #8407 from ptosco)
+  - Avoid a segfault in CoordGen when a double bond has stereo spec but no stereo atoms
+ (github pull #8415 from ptosco)
+  - Overwrite end of array in PubChemShape.cpp
+ (github issue #8416 from DavidACosgrove)
+  - PR #8366 triggers range errors on imines with new stereo perception
+ (github issue #8420 from ricrogz)
+  - Inconsistent SMARTS representation for stereochemical aromatic bonds
+ (github issue #8424 from iwyoo)
+  - update_pains.py script does not check for pains_c.in file existence
+ (github issue #8430 from IridiumOxide)
+  - fix a logic error in needsHs
+ (github pull #8442 from greglandrum)
+  - Pubchem Shape: make sure cutoff is set
+ (github pull #8446 from DavidACosgrove)
+  - MolToJSON doesn't handle atropisomers
+ (github issue #8460 from paconius)
+  - In pubchem-shape, overlaying onto a shape does an incorrect final translation
+ (github issue #8462 from DavidACosgrove)
+  - Postgres Cartridge Equality Shouldn't use coordinates
+ (github issue #8465 from paconius)
+  - MolFromSmiles and MolFromSmarts accept strings containing invalid characters if they start with a valid character
+ (github issue #8471 from jasondbiggs)
+  - Build failure with GCC 15
+ (github issue #8491 from lahwaacz)
+  - TautomerQuery drops queries for some atoms
+ (github issue #8492 from ricrogz)
+  - rdkit/rdkit/Chem/Features /ShowFeats.py TypeError: not all arguments converted during string formatting
+ (github issue #8501 from InvincibleZZH)
+  - Synthon space substructure search failing for simple search
+ (github issue #8502 from greglandrum)
+  - Fix arrowhead8500
+ (github pull #8504 from DavidACosgrove)
+  - Invalid read in moldraw2DTestCatch
+ (github issue #8520 from ricrogz)
+  - Issue reading .mae files
+ (github issue #8525 from mark-mackey-cresset)
+  - Chem.GetMolFrags Destroys Stereogroups containing only bonds
+ (github issue #8527 from paconius)
+  - Mol.GetDoubleProp() fails if any spaces in tag value
+ (github issue #8546 from jbbrownlsi)
+  - SynthonSpaceSearch bad chiral atom count
+ (github issue #8549 from DavidACosgrove)
+  - allow nested parentheses in tokens
+ (github pull #8553 from tadhurst-cdd)
+  - Explicitly wrap raw pointer into emscripten::val object with allow_raw_pointers() policy
+ (github pull #8555 from ptosco)
+  - Segmentation fault in AllChem.EmbedMolecule()
+ (github issue #8559 from calebthomas259)
+  - RDKit minilib loses stereochemistry when breaking molecules to fragments
+ (github issue #8569 from MariaDolotova)
+  - MolFromSmiles loses the information of "atom map number" property if cxsmiles is used
+ (github issue #8586 from saultorre1995)
+  - Fixes the problems with wiggly bonds and EnumerateStereoisomers from #8506
+ (github pull #8598 from greglandrum)
+  - Fixed out of bounds vector access in GetGeodesicMatrix
+ (github pull #8601 from ndickson-nvidia)
+  - Reading molecule from block gives None with no warning -- likely due to Cannot normalize a zero length vector in atropisomer code
+ (github issue #8602 from pechersky)
+  - fix mrv parsing for Rgroups to make smiles work
+ (github pull #8617 from tadhurst-cdd)
+  - Scsr sgroup error
+ (github pull #8623 from tadhurst-cdd)
+  - `ResonanceMolSupplier` raises an error if `Mol` has no bonds
+ (github issue #8638 from padix-key)
+  - Mem fixes
+ (github pull #8640 from ricrogz)
+  - `MultithreadedSDMolSupplier` occasionally returns extra `None` entries
+ (github issue #8644 from Kacper-Kozubowski)
+  - RascalMCES rapidly fills up memory on rdkit 2025.03 but not rdkit 2024.09
+ (github issue #8645 from dehaenw)
+  - Enhanced stereo synthons break SynthonSpace.ReadTextFile
+ (github issue #8650 from coleb)
+  - RegistrationHash produces 2 separate hashes for 2636640-50-9 depending on input
+ (github issue #8654 from jdavies-nurix)
+  - Incorrect canonicalization when generating CXSMILES without enhanced stereo
+ (github issue #8655 from greglandrum)
+  - Incorrect MolHash when generating CXSMILES without enhanced stereo
+ (github issue #8656 from greglandrum)
+  - Inconsistent default settings for Morgan atom invariant generator
+ (github issue #8633 from gedeck)
+  - No Python class registered for C++ class ForceFields::PyForceField
+  - Canonical smiles can't be kekulized by MolFromSmiles
+ (github issue #8670 from shashir)
+  - Fix parse error messages for bad characters
+ (github pull #8675 from whosayn)
+  - DrawMoleculeWithHighlights doesn't use SetOffset
+ (github issue #8679 from DavidACosgrove)
+  - modern stereo: canonicalization depends on bond iteration order
+ (github issue #8689 from d-b-w)
+  - Fix build with Boost 1.89.0
+ (github pull #8694 from cho-m)
+  - Fix drawing of very short arcs in lasso.
+ (github pull #8706 from DavidACosgrove)
+  - Forcefield Gradient Scaling misses large negative gradients
+ (github issue #8716 from scal444)
+  - rdMolTransforms.CanonicalizeConformer inverts structure
+ (github issue #8720 from DavidACosgrove)
+  - Two small MinimalLib RGD bug fixes
+ (github pull #8729 from ptosco)
+  - Fixes a bug with bad H positions in output conformer
+ (github pull #8731 from greglandrum)
+  - patch a memory allocation problem in the pubchem shape code
+ (github pull #8733 from greglandrum)
+ (github issue #8754 from tawe141)
+  - segmentation fault when parsing USPTO downloaded CDX file
+ (github issue #8761 from eloyfelix)
+  - Avoid code duplication through a templated function and improve JSON parsing of Boolean flags
+ (github pull #8773 from ptosco)
+  - Make InteractiveRenderer error reporting more robust and code cleanup
+ (github pull #8774 from ptosco)
+  - Integer-valued list properties are not available from Python
+ (github issue #8777 from greglandrum)
+  - EXCEEDED_TIMEOUT field in `EmbedFailureCauses` missing in Python
+ (github issue #8806 from j-adamczyk)
+  - Fix leaking a PyObject in MetadataFromPNG file / string
+ (github pull #8829 from ricrogz)
+
+## Cleanup work:
+  - style: apply modernize-use-override
+ (github pull #8137 from e-kwsm)
+  - Consolidate MinimalLib Dockerfiles to avoid code duplication
+ (github pull #8412 from ptosco)
+  - find_package(better_enums) can never find better_enums
+ (github issue #8438 from yurivict)
+  - Modernization of some substructure code
+ (github pull #8450 from greglandrum)
+  - A few mem fixes in tests
+ (github pull #8521 from ricrogz)
+  - Fix irritating warning when DrawMolMCHLasso compiled.
+ (github pull #8540 from DavidACosgrove)
+  - Some cleanup of the xyz2mol code
+ (github pull #8567 from greglandrum)
+  - Small cleanups of the MMFF94 code
+ (github pull #8593 from greglandrum)
+  - Switch a bunch of C++ tests to use catch2
+ (github pull #8625 from greglandrum)
+  - Include <cstdint> for a couple of headers for windows compilation
+ (github pull #8763 from cdvonbargen)
+
+## Code removed in this release:
+
+## Deprecated code (to be removed in a future release):
+- The functions `FileParserUtils::applyMolListPropToAtoms()`, `FileParserUtils::applyMolListPropsToAtoms()`, and `FileParserUtils::getAtomPropertyList()` have been deprecated, please use `FileParserUtils::applyMolListProp()`, `FileParserUtils::applyMolListProps()`, and `FileParserUtils::getPropertyList()` instead.
+
+# Release_2025.03.1
+(Changes relative to Release_2024.09.1)
+
+## Acknowledgements
+(Note: I'm no longer attempting to manually curate names. If you would like to
+see your contribution acknowledged with your name, please set your name in
+GitHub)
+
+Andrey Alekseenko, Marco Ballarotto, Chris Von Bargen, Kevin Boyd, Jessica
+Braun, Christopher Brown, Martin Buttenschoen, Rubén Chaves, Michael Cho David
+Cosgrove, Oleksii Dukhno, Hussein Faara, Jozef Fulop, Richard Gowers, Tad Hurst,
+Gareth Jones, Eisuke Kawashima, Brian Kelley, Radics Laszlo, Zhen(Jack) Liu,
+Niels Maeder, John Mayfield, Jeremy Monat, Dan Nealschneider, Jan Oboril, Yakov
+Pechersky, Patrick Penner, Julianus Pfeuffer, Rachael Pirie, Yechen Qiao, Lauren
+Reid, Ricardo Rodriguez, Nikitas Rontsis, Fio Ruggiu, Vincent F. Scalfani,
+Ulrich Schatzschneider, Wonseok Shin, Anton Siomchen, Paolo Tosco, Kollin
+Trujillo, Ivan Tubert-Brohman, Franz Waibl, Rachel Walker, Riccardo Vianello,
+Marco Visani, QJ-Chen, UENO, M., heng-yin, EvaSnow, JP, Jess, knalice,
+YOUNG-JAME, thomp-j, esiaero, bbu-imdea, bzoracler
+
+## Highlights
+- The RDKit now supports synthon-based substructure and similarity
+  (fingerprint-based and RASCAL-based) searches in very large combinatorial
+  spaces. This code should still be viewed as experimental: the API and results
+  may change in future releases.
+
+## Backwards incompatible changes
+- The order of combinations returned by Chem.Pharm2D.Utils.GetUniqueCombinations
+  has changed to be in numerical order. The combinations themselves are
+  unchanged.
+- The MaeWriter class will now throw when attempting to write an empty Mol or
+  when there are errors during the writing (e.g. kekulization errors). Previous
+  behavior was to log an error and return an empty string.
+- AdjustQueryProperties now no longer ignores additional atom adjustments when
+  makeAtomsGeneric is enabled.
+- The functions getImplicitValence(), getNumImplicitHs(), getDegree(), and
+  getTotalDegree(), now return 0 for atoms that are not associated with
+  molecules (previously they threw exceptions)
+- SMILES and RGroupDecomp JSON parsers were moved to their own translation
+  units. This will require C++ code using those JSON parsers to be added
+  #include directives for GraphMol/SmilesParse/SmilesJSONParsers.h and
+  GraphMol/RGroupDecomposition/RGroupDecompJSONParsers.h, respectively.
+- Replaced enums in the signatures of MolToCXSmiles and
+  updateCXSmilesFieldsFromJSON with the underlying types. This may require
+  existing C++ code using those functions to be updated accordingly.
+- HasPropWithValueQueryBase used RDKit::Dict::Pair to return data used for
+  serializing object in a molecule  pickle.  This has been changed to
+  RDKit::PairHolder which automatically manages memory.
+- The colors of annotations on atoms and bonds are now controlled by the drawing
+  options `atomNoteColour` and `bondNoteColour` instead of the general
+  `annotationColour`.
+- When writing SMILES, organic subset atoms which are bonded to "metals" will
+  always be written in square brackets, i.e. with their H count explicit. Here
+  the definition of "metal" is any atom matching an "M" query (the corresponding
+  SMARTS is `[!#0!#1!#2!#5!#6!#7!#8!#9!#10!#14!#15!#16!#17!#18!#33!#34!#35!#36!#52!#53!#54!#85!#86]`)
+
+
+## New Features and Enhancements:
+  - NumAmideBonds descriptor missing
+ (github issue #1670 from malteseunderdog)
+  - Improved handling of SP/TB/OH reording in SMILES/SMARTS.
+ (github pull #6777 from johnmay)
+  - Fix canonicalization of stereogroups
+ (github pull #7041 from tadhurst-cdd)
+  - Update reaction fingerprints to use generators
+ (github issue #7521 from vfscalfani)
+  - Carry over enhanced stereochemistry groups from reaction product templates to products
+ (github issue #7669 from jpfeuffer)
+  - Simple speed up for CIPLabeler
+ (github pull #7826 from d-b-w)
+  - Additional compatibility updates for commutator/negator settings for …
+ (github pull #7834 from esiaero)
+  - Support Writing CX Extensions for Reactions
+ (github pull #7838 from KollinRT)
+  - Expose preset color palettes to MinimalLib through JSON
+ (github pull #7853 from ptosco)
+  - Another 2x performance improvement in CIP labelling
+ (github pull #7854 from d-b-w)
+  - Improve Morgan Fingerprint Performance
+ (github pull #7862 from scal444)
+  - [IterateCIPRanks] Precompute neighbor indices and counts, sort them together for each atom
+ (github pull #7889 from scal444)
+  - Optimize Butina Clustering for Performance and Expand API
+ (github pull #7892 from evasnow1992)
+  - Expose three ROMol methods which were not previously exposed to SWIG wrappers
+ (github pull #7895 from ptosco)
+  - Sort CIP entries in place using a lightweight wrapper, only sort tied entries
+ (github pull #7911 from scal444)
+  - export the targets with a python dependency to a different config file
+ (github pull #7914 from rvianello)
+  - Only save the most recent CIP rank for sorting
+ (github pull #7932 from scal444)
+  - Add to Cookbook "Include a Bond Index" recipe and image
+ (github pull #7939 from bertiewooster)
+  - Updates to the Docs/Book directory
+ (github pull #7942 from greglandrum)
+  - Allow inclusion of molecule names in ScaffoldNetwork
+ (github pull #7956 from PatrickPenner)
+  - Expose molzip functionality to MinimalLib
+ (github pull #7959 from ptosco)
+  - Expose propertyFlags to CFFI and MinimalLib
+ (github pull #7960 from ptosco)
+  - Make sure that loggers can be enabled, disabled, captured and tee'd from MinimalLib
+ (github pull #7962 from ptosco)
+  - SynthonSpace Search
+ (github pull #7978 from DavidACosgrove)
+  - Update SMILES parsing syntax error to include bad token position
+ (github pull #7979 from whosayn)
+  - Update SMILES parsing syntax error to include bad token position
+ (github issue #7980 from whosayn)
+  - Add Molecular Interaction Fields
+ (github pull #7993 from greglandrum)
+  - Expose tautomer scoring functions to python
+ (github pull #7994 from bp-kelley)
+  - Implemented two more JSON parsers for CFFI and MinimalLib
+ (github pull #8000 from ptosco)
+  - Explicit valence for charged organic atoms when creating a MolBlock
+ (github issue #8023 from greglandrum)
+  - improve defaults for the shape-based alignment
+ (github pull #8029 from greglandrum)
+  - SynthonSpace search timeout
+ (github pull #8070 from DavidACosgrove)
+  - Resolve clashing atom labels in 2D drawing
+ (github pull #8074 from DavidACosgrove)
+  - Add drawMols3D() and improve documentation for IPythonConsole
+ (github pull #8083 from greglandrum)
+  - Allow fragments of aromatic rings to match in RascalMCES
+ (github pull #8088 from DavidACosgrove)
+  - SynthonSearch synth check
+ (github pull #8109 from DavidACosgrove)
+  - Conformer embedding timeout
+ (github pull #8110 from nrontsis)
+  - Avoid expensive matching in conformer generation if it's not needed.
+ (github pull #8111 from nrontsis)
+  - allow specified chiral features to SSS match unspecified features
+ (github pull #8115 from greglandrum)
+  - efgs code
+ (github pull #8145 from bbu-imdea)
+  - Optimisations to fingerprint search of Synthon Space
+ (github pull #8152 from DavidACosgrove)
+  - Making SynthonSearch respond to Ctrl-C
+ (github pull #8153 from DavidACosgrove)
+  - Condense MMFF Contribs into single contrib per type.
+ (github pull #8175 from scal444)
+  - bump the inchi version to 1.07.2
+ (github pull #8176 from greglandrum)
+  - some optimizations of triangle smoothing and the bounds matrix code
+ (github pull #8190 from greglandrum)
+  - support Ctrl-C in conformer generation
+ (github pull #8197 from greglandrum)
+  - DistViolationContribs optimization
+ (github pull #8208 from evasnow1992)
+  - Add option to omit brackets when drawing query atoms.
+ (github pull #8212 from DavidACosgrove)
+  - Option to put padding round elements of reaction.
+ (github pull #8216 from DavidACosgrove)
+  - Add property to track reactant index in reaction products
+ (github issue #8222 from bp-kelley)
+  - Optimisation of fingerprint Synthon Search
+ (github pull #8223 from DavidACosgrove)
+  - Rascal: Add option to specify minimum clique size directly.
+ (github pull #8248 from DavidACosgrove)
+  - MolDraw2D: add separate colors for atom and bond annotations
+ (github pull #8249 from greglandrum)
+  - Restore functionality of the MinimalLib Dockerfile and improve exception handling performance
+ (github pull #8267 from ptosco)
+  - Option to preserve default text colors when highlighting atoms.
+ (github issue #8271 from JessJKitty)
+  - Tweak mol fragmenter
+ (github pull #8277 from DavidACosgrove)
+  - Expose basinThresh to the python layer
+ (github pull #8283 from nmaeder)
+  - Make MaeWriter to throw on errors.
+ (github pull #8297 from ricrogz)
+  - bump InChI version to 1.07.3
+ (github pull #8300 from greglandrum)
+  - addHs should ignore queries
+ (github issue #8304 from cdvonbargen)
+  - Add RascalMCES option to require complete RingInfo rings
+ (github pull #8305 from rachelnwalker)
+  - Atoms bonded to metal atoms should always have their H counts explicit in SMILES
+ (github pull #8318 from greglandrum)
+ - cartridge: expose sanitize options to mol_from_ctab
+ (github pull #8326 from greglandrum)
+  - Feat/use draw color in drawString()
+ (github pull #8334 from greglandrum)
+  - Synthon Search Phase 2
+ (github pull #8338 from DavidACosgrove)
+  - bump yaehmop version
+ (github issue #8395 from greglandrum)
+
+## Bug Fixes:
+  - Segmentation fault using None as property name in SetProp
+ (github issue #4570 from bp-kelley)
+  - Python SIGSEGV when calling `rdkit.Chem.rdmolops.SplitMolByPDBResidues` on some molecules
+ (github issue #5599 from bzoracler)
+  - Suspicious value for atom pair code calculation
+ (github issue #6679 from QJ-Chen)
+  - Tautomer canonicalizer invariant violation
+ (github issue #7044 from fioruggiu)
+  - Online Documentation: `Mol.GetAtoms` and `Mol.GetBonds` miss signatures
+ (github issue #7527 from e-kwsm)
+  - Chem.MolToSmiles(mol, rootedAtAtom=pos), when the parameter rootedAtAtom is greater than or equal to 20, the range error is reported.
+ (github issue #7572 from YOUNG-JAME)
+  - rdMolAlign.GetBestRMS gets stuck
+ (github issue #7685 from LiuCMU)
+  - MergeQueryHs fails to detect explicit H involved in OR queries where there's more than 2 options in the query
+ (github issue #7687 from ricrogz)
+  - Fix 4.3.0--4.4.0 sql upgrade script
+ (github pull #7774 from esiaero)
+  - RWMol::insertMol should not add an empty ABSOLUTE_STEREO group unnecessarily
+ (github issue #7782 from ptosco)
+  - Catch exceptions in MultithreadedMolSupplier callbacks
+ (github pull #7810 from i-tub)
+  - HasPropWithValueQueryBase::getPair() may leak the value of RDValue.
+ (github issue #7865 from ricrogz)
+  - Use .dylib on macOS for PostgreSQL 16+
+ (github pull #7869 from cho-m)
+  - Setting an atom's pdb residue number with None segfaults
+ (github issue #7873 from bp-kelley)
+  - Restore "oops, exponential is a pain" code snippet in the RGD algorithm
+ (github pull #7898 from ptosco)
+  - Fix some more mem errors in 2024.09.1
+ (github pull #7899 from ricrogz)
+  - UFF optimization leads to overlapping atoms
+ (github issue #7901 from oboril)
+  - AssignStereochemistry(cleanIt=True) does not clean _CIPCode property on bonds
+ (github issue #7929 from ricrogz)
+  - rxn.RunReactants mismatch directional bonds in a heterocycle ring
+ (github issue #7944 from m-hyin)
+  - Fix for trimethylcyclohexane error
+ (github pull #7949 from tadhurst-cdd)
+  - Fix incorrect CIP values for some aromatic atropisomers
+ (github pull #7957 from tadhurst-cdd)
+  - Need to reserve space before assignment
+ (github pull #7964 from bp-kelley)
+  - Fixes a regression introduced in #7582 which made all SWIG enums become type-unsafe
+ (github pull #7972 from ptosco)
+  - Fix for removing bad stereo indications from Atropisomer parsing
+ (github pull #7984 from tadhurst-cdd)
+  - Morgan fingerprints with chirality distinguish chiral atoms too early
+ (github issue #7986 from greglandrum)
+  - Wrong SMARTS pattern in O-benzyl deprotection reaction
+ (github issue #7989 from marcobICR)
+  - Fix for kekuleAtrop wedge error
+ (github pull #7992 from tadhurst-cdd)
+  - RMS pruning in conformer generation misses conformers above the threshold
+ (github issue #8001 from fwaibl)
+  - Fix potential division by zero in UFF TorsionAngle
+ (github pull #8007 from ricrogz)
+  - Fix probe molecule transformation for ShapeAlign
+ (github pull #8016 from greglandrum)
+  - DistanceConstraintContrib is not exposed to SWIG wrappers anymore
+ (github issue #8019 from ptosco)
+  - MinimalLib and CFFI get_mol() will not remove Hs even when removeHs is set to true
+ (github issue #8027 from ptosco)
+  - segfault when parsing molecule with high coordination number
+ (github issue #8060 from garaboncias)
+  - Adding Hs to a linear molecule throws "Cannot normalize a zero length vector"
+ (github issue #8065 from ricrogz)
+  - Handle DOS files in SynthonSpaceSearch
+ (github pull #8075 from DavidACosgrove)
+  - reloading IPythonConsole breaks it
+ (github issue #8082 from greglandrum)
+  - Avoid that map::at() throws an exception in case atomColourPalette includes neither 6 nor -1
+ (github pull #8085 from ptosco)
+  - Synthon search fp bug
+ (github pull #8086 from DavidACosgrove)
+  - HetAtomTautomerv2 detects tautomerism at carboxylate
+ (github issue #8090 from d-b-w)
+  - rdDetermineBonds segfaults when called from readonly directory
+ (github issue #8092 from bp-kelley)
+  - Tanimoto score exceeds 1 for deuterium-containing molecules in rdShapeAlign.AlignMol()
+ (github issue #8096 from fulopjoz)
+  - Rascal returns empty results even when told not to
+ (github issue #8098 from DavidACosgrove)
+  - Use endian-aware read/write for length of string.
+ (github pull #8105 from DavidACosgrove)
+  - normalizeDepiction() should always center coordinates on the coordinate centroid, irrespective of the canonicalize parameter
+ (github pull #8107 from ptosco)
+  - Vulnerability fixes
+ (github pull #8116 from thomp-j)
+  - symmetric ring finding not returning correct results for molecules with fragments
+ (github issue #8121 from greglandrum)
+  - Fixes two out-of-bounds bugs in the InChI wrapper
+ (github pull #8126 from greglandrum)
+  - Two out-of-bounds bugs in inchi interface
+ (github issue #8129 from chbrown)
+  - Bad radical values are now ignored for MRV generation
+ (github pull #8130 from tadhurst-cdd)
+  - INCHI-API: `add_custom_command` signature problem
+ (github issue #8138 from e-kwsm)
+  - JavaWrappers: CMake `add_custom_command` has multiple comments
+ (github issue #8139 from e-kwsm)
+  - Fix leaks in MIF wrappers
+ (github pull #8143 from ricrogz)
+  - Fix division by zero in MIF descriptors
+ (github pull #8144 from ricrogz)
+  - fix SetPositions when using strided numpy array
+ (github pull #8150 from richardjgowers)
+  - Cyanamide incorrectly matches methyl-imidazole when aromaticMatchesConjugated is set
+ (github issue #8162 from jones-gareth)
+  - Unify Mol rendering in IPython
+ (github pull #8166 from asiomchen)
+  - improve handling of esters, amides, etc. in the v2 tautomer hash
+ (github pull #8173 from greglandrum)
+  - bad conformer ID errors when drawing with unspecifiedStereoIsUnknown and prepareMolsBeforeDrawing drawoptions both set to false
+ (github issue #8177 from oleksii-dukhno-bayer)
+  - Reaction Rendering Looks odd at small scales
+ (github issue #8195 from bp-kelley)
+  - Rascal MCES missing an atom when ignoreAtomAromaticity is True
+ (github issue #8198 from DavidACosgrove)
+  - RASCAL MCES gives duplicate results with singleLargestFrag = True
+ (github issue #8200 from DavidACosgrove)
+  - Reaction products not being drawn with smooth corners
+ (github issue #8209 from DavidACosgrove)
+  - Reaction drawing ignores panels, always draws across full canvas
+ (github issue #8213 from DavidACosgrove)
+  - Generating inchi for chiral phosphates raises a warning
+ (github issue #8238 from pechersky)
+  - Chiral phosphates no longer generate distinct inchi
+ (github issue #8239 from pechersky)
+  - RascalMCES.FindMCES Produces Incorrect SMARTS Output
+ (github issue #8246 from gratus907)
+  - Segmentation fault in EmbedMultipleConfs
+ (github issue #8250 from maabuu)
+  - Rascal - Missing atoms in MCESs
+ (github issue #8255 from laurenreid1)
+  - PR #8192 breaks AdjustQueryProperties / aromatizeIfPossible for some molecules.
+ (github issue #8256 from ricrogz)
+  - MolBlocks should fail to write when given coordinates that are too large
+ (github issue #8265 from bp-kelley)
+  - trimethylcyclohexane chirality error
+ (github pull #8272 from tadhurst-cdd)
+  - Some mem fixes.
+ (github pull #8276 from ricrogz)
+  - Fix buffer size in pickersCLI.cpp
+ (github pull #8282 from al42and)
+  - molzip doesn't handle linker style zipping
+ (github issue #8288 from bp-kelley)
+  - Another mem leak fix to the InChI conversion
+ (github pull #8291 from ricrogz)
+  - Fix memory leaks in MolStandardize SWIG Wrapper
+ (github pull #8298 from jones-gareth)
+  - Fix the way carbon is handed in cleanupOrganometallics()
+ (github pull #8301 from greglandrum)
+  - Fix potential build error under MSVC
+ (github pull #8302 from ricrogz)
+  - Explicit valence of carbon > 4 not permitted
+ (github issue #8312 from schatzsc)
+  - apply query adjustments when makeAtomsGeneric is enabled
+ (github pull #8315 from greglandrum)
+  - Ignore invalid chirality labels when reading MAE inputs
+ (github issue #8346 from whosayn)
+  - Unable to write wiggly bond information by default
+ (github issue #8348 from whosayn)
+  - Calling expandQuery on an empty QueryAtom crashes the program
+ (github issue #8353 from DavidACosgrove)
+  - stereo atoms not set for STEREOANY bonds when using the new stereo code
+ (github issue #8364 from greglandrum)
+  - cis/trans markers in CXSMILES being interpreted incorrectly
+ (github issue #8365 from greglandrum)
+
+## Cleanup work:
+  - Fix some mem errors in 2024.09.1
+ (github pull #7867 from ricrogz)
+  - FindPython Development.Module instead of Development
+ (github pull #7881 from pechersky)
+  - Use smart pointer for buffer.
+ (github pull #7883 from DavidACosgrove)
+  - Modernise ExplicitBitVect.
+ (github pull #7884 from DavidACosgrove)
+  - Update `PUBCHEMSHAPE_URL` and remove patch code
+ (github pull #7900 from eunos-1128)
+  - Replace awful enum reflection macros with Better Enums
+ (github pull #7913 from ptosco)
+  - ... and more mem errors fixed
+ (github pull #7924 from ricrogz)
+  - Replace GetImplicitValence() and GetExplicitValence() with GetValence()
+ (github pull #7926 from greglandrum)
+  - SA Score updates
+ (github pull #7928 from DavidACosgrove)
+  - Remove deprecation warnings by switching MinimalLib to fingerprint generators
+ (github pull #7938 from ptosco)
+  - One final round of mem errors
+ (github pull #7943 from ricrogz)
+  - Fix misnamed test
+ (github pull #7952 from ricrogz)
+  - Make sure that FreeSASA can be built as DLL on Windows
+ (github pull #7985 from ptosco)
+  - Remove unused code from GraphMol/SmilesParse
+ (github pull #7996 from whosayn)
+  - Throw when attempting to normalize a Zero RDGeom::Point
+ (github pull #8008 from ricrogz)
+  - Avoid division by zero in DrawMol
+ (github pull #8011 from ricrogz)
+  - remove no-op macros and dead code (pt 1)
+ (github pull #8012 from whosayn)
+  - Avoid division by zero in AlignPoints
+ (github pull #8013 from ricrogz)
+  - Fix shifting of a potentially negative number
+ (github pull #8014 from ricrogz)
+  - Fix some minor issues reported by ubsan and the compiler
+ (github pull #8015 from ricrogz)
+  - remove no-op macros and dead code (pt 2)
+ (github pull #8035 from whosayn)
+  - remove no-op macros and dead code (pt 4)
+ (github pull #8037 from whosayn)
+  - Remove explicit default constructor from Compute2DCoordParameters
+ (github pull #8046 from d-b-w)
+  - Remove warnings from `npscorer.py`
+ (github issue #8052 from mvisani)
+  - Minor MinimalLib cleanup
+ (github pull #8112 from ptosco)
+  - fix: apply modernize-use-nullptr
+ (github pull #8134 from e-kwsm)
+  - relax two tolerances for ARM64 builds
+ (github pull #8148 from tadhurst-cdd)
+  - Fix build under gcc-14
+ (github pull #8378 from ricrogz)
+
+## Documentation:
+  - The Python type hint for GetMolLayers in RegistrationHash.py appears incorrect
+ (github issue #7650 from yechenqiao)
+  - Getting Started with Contributing to RDKit
+ (github pull #7813 from RPirie96)
+  - Documentation updates
+ (github pull #7933 from greglandrum)
+  - expanded documentation in Chem and AllChem
+ (github pull #8004 from greglandrum)
+  - Mol to smiles docs
+ (github pull #8005 from DavidACosgrove)
+  - fixing the doc string in the shape alignment code
+ (github pull #8040 from brje01)
+  - Improve doc string for ParseAbbreviations in python wrapper.
+ (github pull #8049 from DavidACosgrove)
+  - Some documentation updates
+ (github pull #8080 from greglandrum)
+  - document H atoms in SMARTS
+ (github pull #8081 from greglandrum)
+  - Add section `How to Build RDKit Documentation Locally`
+ (github pull #8120 from bertiewooster)
+  - Expand on Explicit Valence Error - Partial Sanitization recipe
+ (github pull #8131 from bertiewooster)
+  - GetAtomsMatchingQuery: Tell where to find query options for
+ (github pull #8132 from bertiewooster)
+  - Explain how to run doctests locally
+ (github pull #8135 from bertiewooster)
+  - Update KNIME section in GettingStartedWithContributing
+ (github pull #8174 from knalice)
+  - Update  InChi links
+ (github pull #8187 from RubenChM)
+  - Fix typo in documentation
+ (github pull #8220 from nmaeder)
+
 
 ## Code removed in this release:
 - AtomPairs.Utils.NumPiElectrons was removed, please use Chem.GetNumPiElectrons instead.
 - The classes DistViolationContrib, ChiralViolationContrib, and FourthDimContrib were removed, please use DistViolationContribs, ChiralViolationContribs, and FourthDimContribs instead.
 - The function `MMFF::setMMFFAromaticity()` was removed, please use `MolOps::setMMFFAromaticity()` instead.
-
 
 ## Deprecated code (to be removed in a future release):
 - The functions Atom::getImplicitValence() and Atom::getExplicitValence() are deprecated, please use Atom::getValence(Atom::ValenceType::IMPLICIT) or Atom::getValence(Atom::ValenceType::EXPLICIT) instead
@@ -63,7 +1761,7 @@ spparel, Amanda P, esiaero, hxu105
 
 ## Highlights
 - A full molecular validation and standardization pipeline has been added to the rdMolStandardize library. This is extensible and suitable for incorporation in a broader compound registration pipeline.
-- It's now possible to do shape-based alignment in the RDKit via integration with the newly open-sourced pubchem-align3d library 
+- It's now possible to do shape-based alignment in the RDKit via integration with the newly open-sourced pubchem-align3d library
 - The new rdMolProcessing module introduces easy-to-use convenience functions for reading molecules from input files and carrying out standard calculations. Multiple threads can be used for both file parsing and the calculations, so this can be quite efficient. In this release we've included support for generating fingerprints, but additional functionality will be added in the future.
 
 ## Backwards incompatible changes
@@ -358,7 +2056,7 @@ spparel, Amanda P, esiaero, hxu105
  (github issue #7725 from greglandrum)
   - Ensure 13 bounds constraints are added to angles that are part of an improper torsion
  (github pull #7729 from nmaeder)
-  - Python 3.13 support: _Py_IsFinalizing() has been removed from Python 3.13. 
+  - Python 3.13 support: _Py_IsFinalizing() has been removed from Python 3.13.
  (github issue #7731 from kuelumbus)
   - Bad 2-colour wedge
  (github issue #7739 from DavidACosgrove)
@@ -428,7 +2126,7 @@ spparel, Amanda P, esiaero, hxu105
  (github pull #7831 from greglandrum)
 
 ## Code removed in this release:
-- The legacy Python code for drawing molecules was removed in this release. This includes the following modules in rdkit.Chem.Draw: aggCanvas, cairoCanvas, canvasbase, MolDrawing, mplCanvas, qtCanvas, spingCanvas; the functions Draw.MolToImageFile(), Draw.MolToMPL(), and Draw.MolToQPixmap(); the "canvas" argument to the function Draw.MolToImage(); and calling Draw.MolToFile() with imageTypes other than PNG or SVG, 
+- The legacy Python code for drawing molecules was removed in this release. This includes the following modules in rdkit.Chem.Draw: aggCanvas, cairoCanvas, canvasbase, MolDrawing, mplCanvas, qtCanvas, spingCanvas; the functions Draw.MolToImageFile(), Draw.MolToMPL(), and Draw.MolToQPixmap(); the "canvas" argument to the function Draw.MolToImage(); and calling Draw.MolToFile() with imageTypes other than PNG or SVG,
 
 ## Deprecated code (to be removed in a future release):
 - AtomPairs.Utils.NumPiElectrons is deprecated in favor of Chem.GetNumPiElectrons.
@@ -484,7 +2182,7 @@ MarioAndWario, levineds-meta
  (github pull #6812 from ptosco)
   - support generalized substructure search in the SubstructLibrary
  (github pull #6835 from greglandrum)
-  - Support copying of GeneralizeQueryMolecules 
+  - Support copying of GeneralizeQueryMolecules
  (github issue #6851 from greglandrum)
   - Enable chemist-friendly depiction of R-groups
  (github pull #6866 from ptosco)
@@ -522,7 +2220,7 @@ MarioAndWario, levineds-meta
  (github issue #7054 from nate-russell)
   - Copy stereo and substance groups during insertMol
  (github issue #7064 from cdvonbargen)
-  - [v2 API] FileParsers 
+  - [v2 API] FileParsers
  (github issue #7074 from greglandrum)
   - [v2 API] Reaction Parsers
  (github issue #7075 from greglandrum)
@@ -554,7 +2252,7 @@ MarioAndWario, levineds-meta
  (github pull #7172 from greglandrum)
   - update cookbook, draw molecule with atom indices
  (github pull #7173 from nbehrnd)
-  - Colinear bonds in depiction cause stereo to be lost when converting to mol block 
+  - Colinear bonds in depiction cause stereo to be lost when converting to mol block
  (github issue #7177 from mps-hlx)
   - Update MinimalLib Dockerfiles
  (github pull #7182 from ptosco)
@@ -650,7 +2348,7 @@ MarioAndWario, levineds-meta
  (github issue #6952 from ptosco)
   - SpacialScore ignores undefined bond stereo
  (github issue #6957 from jasondbiggs)
-  - GetAtomPairFingerprint yields different rooted FP from generator 
+  - GetAtomPairFingerprint yields different rooted FP from generator
  (github issue #6958 from ptosco)
   - DetermineBonds() for PH3 yields no bonding
  (github issue #6961 from dhibbit)
@@ -728,13 +2426,13 @@ MarioAndWario, levineds-meta
  (github pull #7274 from ptosco)
   - Ring stereo in SMILES inverted after sanitization in molecule with fragments
  (github issue #7295 from greglandrum)
-  
+
 ## Cleanup work:
   - Switch over to using pytest to run the python tests
  (github pull #5916 from greglandrum)
   - Redundant variable`hasCoreDummies` in R-group decomposition code
  (github issue #6779 from MarioAndWario)
-  - cmake cleanup 
+  - cmake cleanup
  (github pull #6814 from greglandrum)
   - Remove boost::regex support
  (github issue #6817 from greglandrum)
@@ -789,7 +2487,7 @@ MarioAndWario, levineds-meta
 
 ## Deprecated code (to be removed in a future release):
 - The PDBMolSupplier class has been deprecated and will be removed in the next release
-- The legacy Python code for drawing molecules has been deprecated and will be removed in the next release. This includes the following modules in rdkit.Chem.Draw: aggCanvas, cairoCanvas, canvasbase, MolDrawing, mplCanvas, qtCanvas, spingCanvas; the functions Draw.MolToImageFile(), Draw.MolToMPL(), and Draw.MolToQPixmap(); the "canvas" argument to the function Draw.MolToImage(); and calling Draw.MolToFile() with imageTypes other than PNG or SVG, 
+- The legacy Python code for drawing molecules has been deprecated and will be removed in the next release. This includes the following modules in rdkit.Chem.Draw: aggCanvas, cairoCanvas, canvasbase, MolDrawing, mplCanvas, qtCanvas, spingCanvas; the functions Draw.MolToImageFile(), Draw.MolToMPL(), and Draw.MolToQPixmap(); the "canvas" argument to the function Draw.MolToImage(); and calling Draw.MolToFile() with imageTypes other than PNG or SVG,
 
 # Release_2023.09.1
 (Changes relative to Release_2023.03.1)
@@ -806,7 +2504,7 @@ Miletić, Jeremy Monat, Dan Nealschneider, Timothy Ngotiaoco, Axel Pahl, Rachael
 Pirie, Ricardo Rodriguez-Schmidt, Ernst-Georg Schmid, Paolo Tosco, Ivan
 Tubert-Brohman, Riccardo Vianello, Rachel Walker, Maciej Wójcikowski, pierred5,
 lhyuen, paconius, BartlomiejF, thomp-j, wangyingxie, teltim, Meteor-han,
-abefrandsen, 
+abefrandsen,
 
 ## Highlights
 - The new RascalMCES code adds a very fast maximum common substructure
@@ -819,7 +2517,7 @@ abefrandsen,
 
 ## Backwards incompatible changes
 - The CDXML parser now returns mols with reasonable coordinates and in
-the same coordinate axes as the other RDKit file parsers. 
+the same coordinate axes as the other RDKit file parsers.
 - All methods returning `JSMol` and `JSReaction` objects now return a
 `nullptr` (`null` in JS) when faling to generate a valid object, while
 previously they were returning objects whose `is_valid()` method would
@@ -935,7 +2633,7 @@ canonicalization process if CXSMILES are not being generated.
   - Add hasQueryHs
  (github pull #6702 from bp-kelley)
   - Exporting to mol marks imine bonds EITHERDOUBLE when imine H is implicit
- (github issue #6703 from ricrogz) 
+ (github issue #6703 from ricrogz)
   - Use the connect-the-dots algorithm by default in DetermineBonds
  (github pull #6740 from greglandrum)
   - Add function to calculate all 3D descriptors
@@ -949,7 +2647,7 @@ canonicalization process if CXSMILES are not being generated.
 ## Bug Fixes:
   - rdFMCS.FindMCS uses huge amounts of memory for this pair of molecules when CompleteRingsOnly is True
  (github issue #3965 from i-tub)
-  - PF6- still can not get Bad Conformer Id after the #510 issue fix 
+  - PF6- still can not get Bad Conformer Id after the #510 issue fix
  (github issue #5145 from wangyingxie)
   - Order dependence for rdFMCS.FindMCS with MatchFusedRingsStrict
  (github issue #5411 from pierred5)
@@ -1154,7 +2852,7 @@ Riccardo Vianello, Franz Waibl, Rachel Walker, Patrick Walters,
 
 ## Highlights
 - The 2D coordinate generation can now optionally use templates when working with complex ring systems. We will continue to improve this functionality in future releases.
-- There's now a single function which allows you to calculate all available 2D descriptors for a molecule: Descriptors.CalcMolDescriptors() 
+- There's now a single function which allows you to calculate all available 2D descriptors for a molecule: Descriptors.CalcMolDescriptors()
 - Support for working with organometallic molecules has improved: drawings of these structures are now better and there's new code for switching back and forth between dative and multi-center views of the bonding in systems like ferrocene.
 - The fingerprint generator code has been improved and expanded with the idea of allowing user to switch entirely to the new code for the supported fingerprint types: Morgan, RDKit, topological torsion, and atom pairs.
 
@@ -1174,7 +2872,7 @@ Riccardo Vianello, Franz Waibl, Rachel Walker, Patrick Walters,
   - GetSubstructMatches uniquify and maxMatches don't work well together
  (github issue #888 from adalke)
   - DrawRDKBits raised RDKit error when it applied to the compounds that contains imidazole.
- (github issue #2164 from yamasakih) 
+ (github issue #2164 from yamasakih)
   - MolFromMol2File: O.co2 atom type correctness check ignores phosphate groups
  (github issue #3246 from chmnk)
   - Enhanced Stereo is lost when using GetMolFrags(m, asMols=True)
@@ -1259,7 +2957,7 @@ Riccardo Vianello, Franz Waibl, Rachel Walker, Patrick Walters,
  (github issue #5849 from josh-collaborationspharma)
   - Set emsdk path for freetype in emscripten builds
  (github pull #5857 from ptosco)
-  - DrawMorganBit fails by default 
+  - DrawMorganBit fails by default
  (github issue #5863 from eguidotti)
   - Fix #5810 in V2000 mol files.
  (github pull #5864 from eloyfelix)
@@ -1275,7 +2973,7 @@ Riccardo Vianello, Franz Waibl, Rachel Walker, Patrick Walters,
  (github pull #5891 from greglandrum)
   - DetermineBonds assigning methyl carbon as tetrahedral center
  (github issue #5894 from jasondbiggs)
-  - numpy.float is no longer supported and causes exceptions 
+  - numpy.float is no longer supported and causes exceptions
  (github issue #5895 from PatWalters)
   - moldraw2DTest1 failure when building on aarch64
  (github issue #5899 from vfscalfani)
@@ -1305,7 +3003,7 @@ Riccardo Vianello, Franz Waibl, Rachel Walker, Patrick Walters,
  (github issue #5963 from stgeo)
   - Tiny change to get demo.html to load in legacy browsers
  (github pull #5964 from ptosco)
-  - detect bad double bond stereo in conformer generation 
+  - detect bad double bond stereo in conformer generation
  (github pull #5967 from greglandrum)
   - drawing code should not generate kekulization errors
  (github issue #5974 from greglandrum)
@@ -1548,7 +3246,7 @@ Riccardo Vianello, Franz Waibl, Rachel Walker, Patrick Walters,
   - add features to allow drawing molecules in arbitrary positions on a large canvas
  (github pull #6210 from greglandrum)
   - Support chirality when determining if a molecule is a reaction reactant
- (github issue #6211 from jones-gareth)  
+ (github issue #6211 from jones-gareth)
   - rdMolHash.MolHash function should allow customization of the CXSmiles via Chem.CXSmilesFields
  (github issue #6224 from irenazra)
   - Updated README for cartridge installation into conda PostgreSQL
@@ -1565,19 +3263,19 @@ Riccardo Vianello, Franz Waibl, Rachel Walker, Patrick Walters,
  (github pull #6289 from glandrum)
   - has_coords() now reports whether coords are 2D or 3D if present
  (github pull #6297 from ptosco)
- - Improve the installation/testing instructions. 
+ - Improve the installation/testing instructions.
  (github pull #6298 from roccomoretti)
 
 ## Code removed in this release:
 - The `SmilesParserParams` option `useLegacyStereo` has been removed. Please use
-  `SetUseLegacyStereoPerception()` instead. 
+  `SetUseLegacyStereoPerception()` instead.
 - The following JS methods:
   * generate_aligned_coords()
   * get_morgan_fp()
   * get_morgan_fp_as_uint8array()
   * get_pattern_fp()
   * get_pattern_fp_as_uint8array()
-  which used to take several individual parameters have been removed. 
+  which used to take several individual parameters have been removed.
   Please use the versions which take a single JSON string parameter.
 - The `PrintAsBase64PNGString` function in `PandasTools` has been removed.
   Please use `PrintAsImageString` instead.
@@ -1660,7 +3358,7 @@ Rachel Walker, balducci, GLPG-GT
  (github issue #5152 from rachelnwalker)
   - Fix for RGD dummy atom bug in RDKit::replaceCore
  (github pull #5154 from jones-gareth)
-  - KekulizeException of molecule from Smarts pattern with new RDKit release 
+  - KekulizeException of molecule from Smarts pattern with new RDKit release
  (github issue #5156 from schallerdavid)
   - Very small fix to avoid an AttributeError
  (github pull #5163 from ptosco)
@@ -1690,7 +3388,7 @@ Rachel Walker, balducci, GLPG-GT
  (github issue #5207 from ricrogz)
   - Find and remove deprecated ifdefs
  (github issue #5210 from greglandrum)
-  - Fix use of not thread safe function localtime() 
+  - Fix use of not thread safe function localtime()
  (github pull #5211 from ricrogz)
   - Fix duplicate non thread safe check in VarianceDataForLabel
  (github pull #5212 from ricrogz)
@@ -1924,7 +3622,7 @@ Rachel Walker, balducci, GLPG-GT
  (github pull #5663 from d-b-w)
   - Expose two SubstructUtils functions to SWIG wrappers
  (github pull #5666 from ptosco)
- 
+
 
 ## Code removed in this release:
 - The C++ class `RDLog::BlockLogs` has been removed. Please use the class `RDLog::LogStateSetter`. The Python class rdBase.BlockLogs() is still available and supported.
@@ -1980,9 +3678,9 @@ Rachel Walker, balducci, GLPG-GT
   Issue #4721 (https://github.com/rdkit/rdkit/issues/4721).
 - In the PostgreSQL cartridge the `mol_in()` function no longer performs full
   sanitization of the molecule. One consequence of this is that directly casting
-  from strings to molecules also no longer does sanitization, so `select 'CN(=O)=O'::mol` 
+  from strings to molecules also no longer does sanitization, so `select 'CN(=O)=O'::mol`
   does not sanitize the molecule. If you want to convert a string to a molecule
-  with full sanitization you can either cast to `text` first 
+  with full sanitization you can either cast to `text` first
   (i.e. `select 'CN(=O)=O'::text::mol` or use the `mol_from_smiles()` function.
 - The code to calculate bit vector topological torsion fingerprints for
   reactions no longer ignore the fingerprint size argument.
@@ -2351,7 +4049,7 @@ Wójcikowski, bzoracler, jungb-basf, charly828, yoer77,
  (github pull #4054 from greglandrum)
   - Avoid that lone atoms which are part of a ring in one of the molecules become part of the MCS
  (github pull #4065 from ptosco)
-  - StereoGroups not preserved by RenumberAtoms() 
+  - StereoGroups not preserved by RenumberAtoms()
  (github issue #4071 from greglandrum)
   - call to pyAvalonTools.Generate2DCoords results in an assert violation
  (github issue #4075 from rvianello)
@@ -2809,7 +4507,7 @@ Piotr Wawrzyniak, Maciej Wójcikowski, Zhijiang Yang, Yutong Zhao
  (github issue #3648 from proteneer)
   - BondStereo info lost in FragmentOnBonds()
  (github pull #3649 from bp-kelley)
-  - memory leak when sanitization fails in InChIToMol() 
+  - memory leak when sanitization fails in InChIToMol()
  (github issue #3655 from greglandrum)
   - Qt GUI libraries being linked into rdmolops.so when Qt support is enabled
  (github issue #3658 from ricrogz)
@@ -3026,7 +4724,7 @@ Piotr Wawrzyniak, Maciej Wójcikowski, Zhijiang Yang, Yutong Zhao
  (github pull #3808 from bp-kelley)
   - Enhanced generateDepictionMatching2DStructure functionality
  (github pull #3811 from ptosco)
-  - Confgen: add option to use symmetry when doing RMS pruning 
+  - Confgen: add option to use symmetry when doing RMS pruning
  (github pull #3813 from greglandrum)
   - Remove boost::foreach from public headers
  (github pull #3820 from ricrogz)
@@ -3040,7 +4738,7 @@ Piotr Wawrzyniak, Maciej Wójcikowski, Zhijiang Yang, Yutong Zhao
  (github pull #3833 from SPKorhonen)
   - cleanup a bunch of compiler warnings
  (github pull #3849 from greglandrum)
-  - add a new mol draw option to draw wedge bonds with a single color 
+  - add a new mol draw option to draw wedge bonds with a single color
  (github pull #3860 from jasondbiggs)
   - Add Kier Phi descriptor
  (github pull #3864 from greglandrum)
@@ -3056,7 +4754,7 @@ Piotr Wawrzyniak, Maciej Wójcikowski, Zhijiang Yang, Yutong Zhao
  (github pull #3915 from ptosco)
   - support empty/missing SDT lines for SGroup data
  (github pull #3916 from greglandrum)
-  - Cookbook entries should be updated 
+  - Cookbook entries should be updated
  (github issue #3917 from greglandrum)
   - MolDraw2D: support changing annotation colours
  (github pull #3919 from greglandrum)
@@ -3074,7 +4772,7 @@ Piotr Wawrzyniak, Maciej Wójcikowski, Zhijiang Yang, Yutong Zhao
  (github pull #3955 from kotori-y)
   - Do not add unnecessary R-labels (and an optimization)
  (github pull #3969 from ptosco)
-  - Add return codes and make RGroupDecomp less verbose 
+  - Add return codes and make RGroupDecomp less verbose
  (github pull #3971 from bp-kelley)
   - update to coordgen 2.0.0
  (github pull #3974 from greglandrum)
@@ -3094,7 +4792,7 @@ Piotr Wawrzyniak, Maciej Wójcikowski, Zhijiang Yang, Yutong Zhao
   sanitization errors. Note that this has an impact on the chemistry of
   molecules containing 3-valent I and at least one implict H (present 24 times
   in ChEMBL 27): previously this was incorrectly assigned two implicit Hs, now
-  it has no implicit Hs. 
+  it has no implicit Hs.
 - Aromaticity perception of molecules like `Cc1nnc2n1c1ccccc1n1c(C)nnc12` now
   correctly recognizes the full outer envelope, i.e. the bonds joining the rings
   are now also aromatic.
@@ -3117,8 +4815,8 @@ Piotr Wawrzyniak, Maciej Wójcikowski, Zhijiang Yang, Yutong Zhao
   was selected to greatly reduce the number of molecules for which it takes a
   very long time to generate coordinates while still producing nice looking
   structures. We may continue to tweak this default value if/when problems
-  with it are reported. If you would like to go back to the previous setting, set 
-  CoordgenParams.minimizerPrecision to CoordgenParams.sketcherStandardPrecision 
+  with it are reported. If you would like to go back to the previous setting, set
+  CoordgenParams.minimizerPrecision to CoordgenParams.sketcherStandardPrecision
   when you invoke rdCoordGen.AddCoords()
 - Uncharger::uncharge() will now neutralize `[Cl,Br,I][O-], [Cl,Br,I](=O)[O-],
   [Cl,Br,I](=O)(=O)[O-], [Cl,Br,I](=O)(=O)(=O)[O-], [O-]N=N[O-], [N,P](=O)[O-],
@@ -3349,7 +5047,7 @@ intrigus-lgtm, autodataming, paconius, sailfish009
  (github pull #3043 from chriswzou)
   - Set RDK_BOOST_VERSION to pass minimum required version to FindBoost
  (github pull #3074 from e-kwsm)
-  - bug: the MCS of the molecules CH4 and CH3OH is empty. how to return C? 
+  - bug: the MCS of the molecules CH4 and CH3OH is empty. how to return C?
  (github issue #3095 from autodataming)
   - start using boost:stacktrace
  (github pull #3124 from greglandrum)
@@ -3515,7 +5213,7 @@ intrigus-lgtm, autodataming, paconius, sailfish009
 ## Code removed in this release:
 - To improve API consistency of the exceptions in RDKit with the default ones in
   the STL, the several `message()` methods and `Invariant::getMessage()` in RDKit's
-  exceptions have been removed in favor of `what()`. 
+  exceptions have been removed in favor of `what()`.
 - The old MolHash code has been removed from the C++ code, all wrappers, and the
   PostgreSQL cartridge.
 
@@ -3524,9 +5222,9 @@ intrigus-lgtm, autodataming, paconius, sailfish009
   the namespace QueryOps. Please use `QueryOps::replaceAtomWithQueryAtom()`
   instead. The version in the `FileParserUtils` namespace will be removed in the
   next release.
-- The method `std::vector<ROMOL_SPTR> TautomerEnumerator::enumerate(const ROMol &mol, boost::dynamic_bitset<> *modifiedAtoms, boost::dynamic_bitset<> *modifiedBonds = nullptr)` 
-  is deprecated and will be removed in a future release. 
-  Please use `TautomerEnumeratorResult TautomerEnumerator::enumerate(const ROMol &mol,bool reassignStereo = true)` 
+- The method `std::vector<ROMOL_SPTR> TautomerEnumerator::enumerate(const ROMol &mol, boost::dynamic_bitset<> *modifiedAtoms, boost::dynamic_bitset<> *modifiedBonds = nullptr)`
+  is deprecated and will be removed in a future release.
+  Please use `TautomerEnumeratorResult TautomerEnumerator::enumerate(const ROMol &mol,bool reassignStereo = true)`
   instead.
 - The `MolDraw2DQt` class is no longer supported since we don't think anyone is
   using it. It will be removed in the 2021.03 release unless we learn otherwise.
@@ -3675,7 +5373,7 @@ Vianello, Shuzhe Wang, Piotr Wawrzyniak, Hsiao Yi, 'jasad1', 'luancarvalhomartin
  (bithub issue #2970 from tdudgeon)
   - fix a typo in the scaffold network wrappers and add some tests
  (github pull #2982 from greglandrum)
-  - Tautomer enumeration should remove stereo in all tautomers 
+  - Tautomer enumeration should remove stereo in all tautomers
  (github issue #2990 from greglandrum)
   - Segmentation fault on EmbedMolecule
  (github issue #3019 from shayakhmetov)
@@ -3770,7 +5468,7 @@ Vianello, Shuzhe Wang, Piotr Wawrzyniak, Hsiao Yi, 'jasad1', 'luancarvalhomartin
  (github pull #2985 from greglandrum)
   - add add_hs() and remove_hs() to JS wrappers
  (github pull #2986 from greglandrum)
-  - Add Atom Feature Vectors 
+  - Add Atom Feature Vectors
  (github pull #2988 from thegodone)
   - Add CoulombMat calculator
  (github pull #2993 from thegodone)
@@ -3827,7 +5525,7 @@ Vianello, Shuzhe Wang, Piotr Wawrzyniak, Hsiao Yi, 'jasad1', 'luancarvalhomartin
 ## Important
 - The atomic van der Waals radii used by the RDKit were corrected/updated in #2154.
   This leads to different results when generating conformations, molecular volumes,
-  and molecular shapes. 
+  and molecular shapes.
 
 ## Backwards incompatible changes
 - See the note about atomic van der Waals radii above.
@@ -3871,11 +5569,11 @@ Kawashima, Brian Kelley, Alan Kerstjens, Karl Leswing, Pat Lorton, John
 Mayfield, Mike Mazanetz, Dan Nealschneider, Noel O'Boyle, Stephen Roughley,
 Roger Sayle, Ricardo Rodriguez Schmidt, Paula Schmiel, Peter St. John, Marvin
 Steijaert, Matt Swain, Amol Thakkar Paolo Tosco, Yi-Shu Tu, Ricardo Vianello,
-Marc Wittke, '7FeiW', 'c56pony', 'sirbiscuit' 
+Marc Wittke, '7FeiW', 'c56pony', 'sirbiscuit'
 
 
 ## Bug Fixes:
-  - MCS returning partial rings with completeRingsOnly=True 
+  - MCS returning partial rings with completeRingsOnly=True
  (github issue #945 from greglandrum)
   - Alternating canonical SMILES for fused ring with N
  (github issue #1028 from greglandrum)
@@ -4035,7 +5733,7 @@ Marc Wittke, '7FeiW', 'c56pony', 'sirbiscuit'
  (github pull #2444 from greglandrum)
   - Fixes annoying warnings on MSVC
  (github pull #2454 from ptosco)
-  - add prepareMolsBeforeDrawing option for drawMols 
+  - add prepareMolsBeforeDrawing option for drawMols
  (github pull #2455 from greglandrum)
   - computeGasteigerCharges quality of life improvement for python api
  (github issue #2480 from bp-kelley)
@@ -4065,7 +5763,7 @@ Marc Wittke, '7FeiW', 'c56pony', 'sirbiscuit'
  (github pull #2553 from ricrogz)
   - Code simplification for fingerprints to np array
  (github pull #2557 from ChrisHill8)
-  - Integrate Unique Ring Families from RingDecomposerLib 
+  - Integrate Unique Ring Families from RingDecomposerLib
  (github pull #2558 from greglandrum)
   - Allow providing a bounds matrix to EmbedMol
  (github pull #2560 from greglandrum)
@@ -4177,7 +5875,7 @@ Marc Wittke, '7FeiW', 'c56pony', 'sirbiscuit'
 - The uncharging method in the MolStandardizer now attempts to generate
   canonical results for a given molecule. This may result in different output
   for some molecules.
-  
+
 ## Highlights:
 - There's now a Japanese translation of large parts of the RDKit documentation
 - SGroup data can now be read from and written to Mol/SDF files
@@ -4190,9 +5888,9 @@ Michael Banck, Francois Berenger, Thomas Blaschke, Brian Cole, Andrew Dalke,
 Bakary N'tji Diallo, Guillaume Godin, Anne Hersey, Jan Holst Jensen, Sunhwan Jo,
 Brian Kelley, Petr Kubat, Karl Leswing, Susan Leung, John Mayfield, Adam Moyer,
 Dan Nealschneider, Noel O'Boyle, Stephen Roughley, Takayuki Serizawa, Gianluca
-Sforna, Ricardo Rodriguez Schmidt, Gianluca Sforna, Matt Swain, Paolo Tosco, 
-Ricardo Vianello, 'John-Videogames', 'magattaca', 'msteijaert', 'paconius', 
-'sirbiscuit' 
+Sforna, Ricardo Rodriguez Schmidt, Gianluca Sforna, Matt Swain, Paolo Tosco,
+Ricardo Vianello, 'John-Videogames', 'magattaca', 'msteijaert', 'paconius',
+'sirbiscuit'
 
 ## Bug Fixes:
   - PgSQL: fix boolean definitions for Postgresql 11
@@ -4267,7 +5965,7 @@ Ricardo Vianello, 'John-Videogames', 'magattaca', 'msteijaert', 'paconius',
  (github issue #2380 from greglandrum)
   - ClusterMols.GetDistanceMatrix throws a type error in Python 3
  (github issue #2387 from John-Videogames)
-  - Uncharging logic reversed: protonate non-acids first 
+  - Uncharging logic reversed: protonate non-acids first
  (github issue #2392 from Anne Hersey)
 
 ## New Features and Enhancements:
@@ -4395,7 +6093,7 @@ Ricardo Vianello, 'John-Videogames', 'magattaca', 'msteijaert', 'paconius',
  (github pull #2357 from d-b-w)
   - Removes an extra debugging cerr statment
  (github pull #2360 from d-b-w)
-  - Preserve enhanced stereo in reactions 
+  - Preserve enhanced stereo in reactions
  (github pull #2366 from d-b-w)
   - improvements to the Uncharge functionality
  (github pull #2374 from greglandrum)
@@ -4740,7 +6438,7 @@ Wójcikowski, Nicola Zonta, 'clinntt', 'hjuinj', 'iwatobipen',
   - Adding an option to EnumerateStereoisomers to only return unique isomers
  (github pull #1612 from coleb)
   - Add function wedgeBond()
-  (github issue #1615 from greglandrum)  
+  (github issue #1615 from greglandrum)
   - Dev/substructlibrary docs
  (github pull #1620 from bp-kelley)
   - Turns off exception throwing for certain classes Rlabel sanitization.
@@ -4967,7 +6665,7 @@ Vaucher, Sam Webb, 'phenethyl', 'xiaotaw'
  (github pull #1493 from bp-kelley)
   - assorted fixes to get the current master branch to build on Windows
  (github pull #1495 from ptosco)
-  - Support assignment of stereochemistry tags to bonds from 3D structure  
+  - Support assignment of stereochemistry tags to bonds from 3D structure
  (github issue #1497 from gncs)
   - Support black and white molecule drawing
  (github issue #1510 from greglandrum)
@@ -5313,7 +7011,7 @@ Brian Cole, Piotr Dabrowski, Jan Domanski, Peter Gedeck, Richard Hall, Brian
 Kelley, Joos Kiener, 'maddogcz', John Mayfield, 'michalsta', Michal Nowotka,
 'philopon', Nico Pulver, Sereina Riniker, Stephen Roughley, Roger Sayle, Nadine
 Schneider, Gianluca Sforna, Peter Shenkin, Paolo Tosco, David Turbert, Riccardo
-Vianello, Maciek Wojcikowski  
+Vianello, Maciek Wojcikowski
 
 ## Highlights:
  - New AdjustQueryProperties() (adjustQueryProperties() in C++) for fine-tuning substructure queries.
@@ -6945,7 +8643,7 @@ Removed modules:
    improved (GitHub #33)
  - the molecule drawing code should now also work with pillow (a fork of
    PIL)
- - the PANDAS integration has been improved.  
+ - the PANDAS integration has been improved.
 
 
 # Release_2013.03.2
@@ -6988,17 +8686,17 @@ Sayle, Riccardo Vianello
  - InChIs generaged after clearing computed properties are now correct
    (github issue 3)
  - Reacting atoms that don't change connectivity no longer lose
-   stereochemistry (github issue 4)  
- - Aromatic Si is now accepted (github issue 5)  
+   stereochemistry (github issue 4)
+ - Aromatic Si is now accepted (github issue 5)
  - removeAtom (and deleteSubstructs) now correctly updates stereoAtoms
-   (github issue 8)  
+   (github issue 8)
  - [cartridge] pg_dump no longer fails when molecules cannot be
-    converted to SMILES (github issue 9)  
- - a canonicalization bug in MolFragmentToSmiles was fixed (github issue 12)  
- - atom labels at the edge of the drawing are no longer cut off (github issue 13)  
- - a bug in query-atom -- query-atom matching was fixed (github issue 15)  
+    converted to SMILES (github issue 9)
+ - a canonicalization bug in MolFragmentToSmiles was fixed (github issue 12)
+ - atom labels at the edge of the drawing are no longer cut off (github issue 13)
+ - a bug in query-atom -- query-atom matching was fixed (github issue 15)
  - calling ChemicalReaction.RunReactants from Python with None
-   molecules no longer leads to a seg fault. (github issue 16)  
+   molecules no longer leads to a seg fault. (github issue 16)
  - AllChem.ReactionFromSmarts now generates an error message when called
    with an empty string.
  - Writing CTABs now includes information about atom aliases.
@@ -7115,7 +8813,7 @@ Wiswedel
  - Hs present in the molecule graph no longer incorrectly impact
    substructure matches. (issue 274)
  - Murcko decomposition of molecules with chiral ring atoms now
-   works. (issue 275)  
+   works. (issue 275)
  - Methane now shows up in molecular drawings. (issue 276)
  - '&' in SLN properties is now correctly handled. (issue 277)
  - Molecules with string-valued molAtomMapNumber atomic properties can
@@ -7574,7 +9272,7 @@ wrappers in 64bit mode on windows.
 
 ## Acknowledgements:
 Eddie Cao, Richard Cooper, Paul Czodrowski, James Davidson, George
-Papadatos, Riccardo Vianello  
+Papadatos, Riccardo Vianello
 
 ## Bug Fixes:
  - A problem with interpretation of stereochemistry from mol files was
@@ -7638,7 +9336,7 @@ Removed modules:
    3299878)
  - The drawing code now uses dashed lines for aromatic bonds without
    kekulization. (Issue 3304375)
- - AllChem.ConstrainedEmbed works again. (Issue 3305420)  
+ - AllChem.ConstrainedEmbed works again. (Issue 3305420)
  - atomic RGP values from mol files are accessible from python (Issue
    3313539)
  - M RGP blocks are now written to mol files. (Issue 3313540)
@@ -7782,7 +9480,7 @@ Removed modules:
  - Stereochemistry no longer removed from double bonds in large
    rings. (issue 3139534)
  - Atom mapping information no longer in reaction products (issue
-   3140490)  
+   3140490)
  - Smiles parse failure with repeated ring labels and dot disconnects
    fixed (issue 3145697)
  - a bug causing the molecule drawing code to not use the cairo canvas
@@ -7870,7 +9568,7 @@ Removed modules:
  - some problems in the layered fingerprinting code were fixed. (issue
    3030388)
  - a bug in the ring-finding code that could lead to incorrect results
-   or crashes in large molecules was fixed.  
+   or crashes in large molecules was fixed.
  - the Murtagh clustering code should now execute correctly on recent
    versions of the MacOS.
  - some problems with the cairo canvas were fixed
@@ -7947,7 +9645,7 @@ Removed modules:
 
 ## Acknowledgements:
  - Andrew Dalke, James Davidson, Kirk DeLisle, Thomas Heller, Peter Gedeck,
-   Greg Magoon, Noel O'Boyle, Nik Stiefl,  
+   Greg Magoon, Noel O'Boyle, Nik Stiefl,
 
 ## Bug Fixes:
  - The depictor no longer generates NaNs for some molecules on
@@ -8118,7 +9816,7 @@ Removed modules:
 ## Bug Fixes
   - the canonOrient argument to the depiction code now works
     (issue 2821647)
-  - typo in the depictor 2D embedding code fixed  
+  - typo in the depictor 2D embedding code fixed
     (issue 2822883)
   - single aromatic atoms in chains now (correctly) fail sanitization
     (issue 2830244)
@@ -8144,7 +9842,7 @@ Removed modules:
   - the distance-geometry code should now generate less bad amide
     conformations. (issue 2819563)
   - the quality of distance-geometry embeddings for substituted- and
-    fused-ring systems should be better.  
+    fused-ring systems should be better.
 
 # Release_Q22009_1
 (Changes relative to Release_Q12009_2)
@@ -8200,7 +9898,7 @@ Removed modules:
   - support for sqlalchemy has been added to $RDBASE/rdkit/Chem/MolDb
   - $RDBASE/Projects/DbCLI/SDSearch.py has been removed; use the
     CreateDb.py and SearchDb.py scripts in the same directory instead.
-  - the BRICS code has been refactored  
+  - the BRICS code has been refactored
 
 # Release_Q12009_2
 (Changes relative to Release_Q42008_1)
@@ -8280,7 +9978,7 @@ Removed modules:
   New API for looping over a molecule's atoms:
         ... mol is an ROMol ...
         ROMol::VERTEX_ITER atBegin,atEnd;
-        boost::tie(atBegin,atEnd) = mol.getVertices();  
+        boost::tie(atBegin,atEnd) = mol.getVertices();
         while(atBegin!=atEnd){
           ATOM_SPTR at2=mol[*atBegin];
           ... do something with the Atom ...
@@ -8367,7 +10065,7 @@ Removed modules:
    when applying reactions with no stereochem information
    provided. (issue 2050085)
  - A problem with single-atom cores in TemplateExpand.py has been
-   fixed. (issue 2091304)  
+   fixed. (issue 2091304)
  - A problem causing bicyclobutane containing molecules to not be
    embeddable has been fixed. (issue 2091864)
  - The default parameters for embedding are now molecule-size
@@ -8679,7 +10377,7 @@ Removed modules:
    available in $RDBase/Python/Ml/Cluster/Butina.py
  - A preliminary implementation of the subshape alignment algorithm is
    available.
- - The free version of MS Visual C++ is now supported.   
+ - The free version of MS Visual C++ is now supported.
  - There is better support for queries in MDL mol files. (issue 1756962)
    Specifically: ring and chain bond queries; the not modifier for
    atom lists; R group labels.
@@ -8691,7 +10389,7 @@ Removed modules:
    Chem.ReplaceSidechains and Chem.ReplaceCore.
  - pickle support added to classes: PointND
  - atoms and bonds now support the HasQuery() and GetSmarts() methods
-   from Python.   
+   from Python.
 
 ## Other
  - Similarity scores can now be calculated from Python in bulk
