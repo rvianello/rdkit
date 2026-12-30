@@ -105,6 +105,50 @@ class TestCase(unittest.TestCase):
       siggen = gentype(256)
       self.assertLess(rdMinhash.TanimotoSimilarity(siggen(bfp1), siggen(bfp2)), 0.05)
 
+  def testSeed(self):
+    bfp = DataStructs.ExplicitBitVect(2048)
+    bfp.SetBitsFromList([1, 2, 3])
+
+    siggen1 = rdMinhash.MinhashSignatureGenerator32(64)
+    self.assertEqual(siggen1.GetSize(), 64)
+    self.assertEqual(siggen1.GetSeed(), 42)
+    self.assertEqual(siggen1(bfp).GetSeed(), 42)
+
+    siggen2 = rdMinhash.MinhashSignatureGenerator32(64, 7)
+    self.assertEqual(siggen2.GetSeed(), 7)
+    self.assertEqual(siggen2(bfp).GetSeed(), 7)
+
+    # signatures generated from different seeds can't be compared
+    with self.assertRaisesRegex(ValueError, 'same seed'):
+      rdMinhash.TanimotoSimilarity(siggen1(bfp), siggen2(bfp))
+
+  def testLengthMismatch(self):
+    bfp = DataStructs.ExplicitBitVect(2048)
+    bfp.SetBitsFromList([1, 2, 3])
+    sig1, sig2 = (rdMinhash.MinhashSignatureGenerator32(size)(bfp) for size in (64, 32))
+    with self.assertRaisesRegex(ValueError, 'same length'):
+      rdMinhash.TanimotoSimilarity(sig1, sig2)
+
+  def testInvalidLocalitySensitiveHashKeysArguments(self):
+    sig = rdMinhash.MinhashSignatureGenerator32(257)(DataStructs.ExplicitBitVect(2048))
+    for bands in (-1, 0, 257):
+      with self.assertRaisesRegex(ValueError, 'number of bands'):
+        rdMinhash.LocalitySensitiveHashKeys(bands, 1, sig)
+    for rows in (-1, 0):
+      with self.assertRaisesRegex(ValueError, 'number of rows'):
+        rdMinhash.LocalitySensitiveHashKeys(1, rows, sig)
+    with self.assertRaisesRegex(ValueError, 'length of the input signature'):
+      rdMinhash.LocalitySensitiveHashKeys(16, 16, sig)
+
+  def testGeneratorArguments(self):
+    for gentype in (rdMinhash.MinhashSignatureGenerator32, rdMinhash.MinhashSignatureGenerator16,
+                    rdMinhash.MinhashSignatureGenerator8):
+      with self.assertRaisesRegex(ValueError, 'larger than zero'):
+        gentype(0)
+      siggen = gentype(size=16, seed=7)
+      self.assertEqual(siggen.GetSize(), 16)
+      self.assertEqual(siggen.GetSeed(), 7)
+
   def testNoneArguments(self):
     # Boost.Python.ArgumentError is a subclass of TypeError
     siggen = rdMinhash.MinhashSignatureGenerator32(16)

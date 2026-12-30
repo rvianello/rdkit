@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <list>
 #include <memory>
 #include <sstream>
 #include <vector>
@@ -255,6 +256,58 @@ void testInputTypes()
   }
 }
 
+void testSignatureSeed()
+{
+  BOOST_LOG(rdErrorLog) << "-------------------------------------" << std::endl;
+  BOOST_LOG(rdErrorLog) << "    MinhashSignature seed Test" << std::endl;
+  {
+    using Generator = Minhash::MinhashSignatureGenerator<std::uint16_t>;
+    using Signature = Minhash::MinhashSignature<std::uint16_t>;
+
+    const std::vector<std::uint32_t> input{1, 2, 3};
+
+    Generator defaultGenerator(64);
+    TEST_ASSERT(defaultGenerator.getSize() == 64);
+    TEST_ASSERT(defaultGenerator.getSeed() == 42);
+
+    Generator otherGenerator(64, -7);
+    TEST_ASSERT(otherGenerator.getSeed() == -7);
+
+    const auto signature = defaultGenerator(input.begin(), input.end());
+    const auto otherSignature = otherGenerator(input.begin(), input.end());
+    TEST_ASSERT(signature.getSeed() == 42);
+    TEST_ASSERT(otherSignature.getSeed() == -7);
+
+    // a signature can be constructed again from its values and seed
+    const Signature restored(signature.getValues(), signature.getSeed());
+    TEST_ASSERT(restored == signature);
+    TEST_ASSERT(Minhash::TanimotoSimilarity(restored, signature) == 1.0);
+
+    // or from a pair of iterators, also from a different type of container
+    const std::list<std::uint16_t> values(signature.begin(), signature.end());
+    TEST_ASSERT(Signature(values.begin(), values.end(), signature.getSeed()) == signature);
+    const std::uint16_t * data = signature.getValues().data();
+    TEST_ASSERT(Signature(data, data + signature.size(), signature.getSeed()) == signature);
+
+    // the same values with a different seed are a different signature
+    const Signature reseeded(signature.getValues(), 43);
+    TEST_ASSERT(reseeded != signature);
+
+    // signatures from different seeds, or of different length, can't be compared
+    auto throws = [](const Signature & s1, const Signature & s2) {
+      try {
+        Minhash::TanimotoSimilarity(s1, s2);
+      } catch (const Invar::Invariant &) {
+        return true;
+      }
+      return false;
+    };
+    TEST_ASSERT(throws(signature, otherSignature));
+    TEST_ASSERT(throws(signature, reseeded));
+    TEST_ASSERT(throws(signature, Generator(32)(input.begin(), input.end())));
+  }
+}
+
 void testTanimotoSimilarityOverloads()
 {
   BOOST_LOG(rdErrorLog) << "-------------------------------------" << std::endl;
@@ -286,6 +339,7 @@ int main(int, char *[])
   testEmptyInput();
   testSignatureProperties();
   testInputTypes();
+  testSignatureSeed();
   testTanimotoSimilarityOverloads();
   testLocalitySensitiveHashKeysPreconditions();
 

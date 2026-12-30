@@ -25,6 +25,7 @@
 #include <random>
 #include <set>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace RDKit {
@@ -43,17 +44,55 @@ inline std::uint64_t hash(std::uint64_t x, std::uint64_t seed) {
   return x ^ (x >> 31);
 }
 
-template <typename T> class MinhashSignature : public std::vector<T> {};
+// An immutable sequence of minhash values, together with the seed of the
+// generator that produced it.
+//
+// Only signatures generated from the same seed can be compared. The seed must
+// be therefore preserved together with the values when a signature is stored,
+// and used to construct the signature again.
+template <typename OutputType>
+class MinhashSignature {
+  static_assert(std::is_unsigned_v<OutputType> && !std::is_same_v<OutputType, bool>,
+                "OutputType must be an unsigned integer type");
+public:
+  using value_type = OutputType;
+  using const_iterator = typename std::vector<OutputType>::const_iterator;
+
+  MinhashSignature(std::vector<OutputType> values, int seed)
+    : values{std::move(values)}, seed{seed} {}
+
+  template <typename InputIt>
+  MinhashSignature(InputIt beginIt, InputIt endIt, int seed)
+    : values(beginIt, endIt), seed{seed} {}
+
+  std::size_t size() const { return values.size(); }
+  OutputType operator[](std::size_t pos) const { return values[pos]; }
+  const_iterator begin() const { return values.begin(); }
+  const_iterator end() const { return values.end(); }
+
+  const std::vector<OutputType> & getValues() const { return values; }
+  int getSeed() const { return seed; }
+
+  // signatures are equal if they have the same values and the same seed
+  bool operator==(const MinhashSignature & other) const {
+    return seed == other.seed && values == other.values;
+  }
+  bool operator!=(const MinhashSignature & other) const {
+    return !(*this == other);
+  }
+
+private:
+  std::vector<OutputType> values;
+  int seed;
+};
 
 template <typename OutputType>
 class MinhashSignatureGenerator {
-  static_assert(std::is_unsigned_v<OutputType> && !std::is_same_v<OutputType, bool>,
-                "OutputType must be an unsigned integer type");
 public:
   using SignatureType = MinhashSignature<OutputType>;
 
   MinhashSignatureGenerator(std::uint32_t size, int rng_seed=42)
-    : seeds{} {
+    : seed{rng_seed} {
     PRECONDITION(size, "The signature size must be larger than zero");
 
     // use the output of the random engine directly: unlike the standard
@@ -66,12 +105,17 @@ public:
     std::set<std::uint64_t> unique;
     seeds.reserve(size);
     while (seeds.size() < size) {
-      std::uint64_t seed = rng();
-      if (unique.insert(seed).second) {
-        seeds.push_back(seed);
+      std::uint64_t hash_seed = rng();
+      if (unique.insert(hash_seed).second) {
+        seeds.push_back(hash_seed);
       }
     }
   }
+
+  // the length of the generated signatures
+  std::uint32_t getSize() const { return static_cast<std::uint32_t>(seeds.size()); }
+  // the seed used to generate the collection of hash functions
+  int getSeed() const { return seed; }
 
   // the input elements can be of any integer type. signed values are first
   // converted to the unsigned type of the same size (e.g. the bit ids that
@@ -102,15 +146,16 @@ public:
     // only truncate the hashes after selecting the min values, and keep the
     // least significant bits (the most significant ones are biased towards
     // zero by the selection of the min value)
-    SignatureType signature;
-    signature.reserve(minhashes.size());
+    std::vector<OutputType> values;
+    values.reserve(minhashes.size());
     for (const auto minhash : minhashes) {
-      signature.push_back(static_cast<OutputType>(minhash));
+      values.push_back(static_cast<OutputType>(minhash));
     }
-    return signature;
+    return SignatureType(std::move(values), seed);
   }
 
 private:
+  int seed;
   std::vector<std::uint64_t> seeds;
 };
 
@@ -118,6 +163,7 @@ template <typename OutputType>
 double TanimotoSimilarity(const MinhashSignature<OutputType> & sign1,
                           const MinhashSignature<OutputType> & sign2)
 {
+  PRECONDITION(sign1.getSeed() == sign2.getSeed(), "The input signatures must be generated from the same seed");
   PRECONDITION(sign1.size() == sign2.size(), "The input signatures must have the same length");
   PRECONDITION(sign1.size(), "The input signatures can't be empty");
 
