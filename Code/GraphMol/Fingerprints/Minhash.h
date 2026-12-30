@@ -20,9 +20,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <set>
+#include <type_traits>
 #include <vector>
 
 namespace RDKit {
@@ -45,6 +47,8 @@ template <typename T> class MinhashSignature : public std::vector<T> {};
 
 template <typename OutputType>
 class MinhashSignatureGenerator {
+  static_assert(std::is_unsigned_v<OutputType> && !std::is_same_v<OutputType, bool>,
+                "OutputType must be an unsigned integer type");
 public:
   using SignatureType = MinhashSignature<OutputType>;
 
@@ -69,23 +73,38 @@ public:
     }
   }
 
+  // the input elements can be of any integer type. signed values are first
+  // converted to the unsigned type of the same size (e.g. the bit ids that
+  // SparseBitVect stores as int), so that they produce the same signature as
+  // the corresponding unsigned ids.
+  //
   // the signature of an empty input has all its elements set to the max value
   // of OutputType
   template <typename InputIt>
   SignatureType operator()(InputIt beginIt, InputIt endIt) const
   {
-    SignatureType signature;
-    signature.reserve(seeds.size());
-    // loop over the hash functions, for each function compute a minhash
-    // append the minhash to the signature
-    for (const auto seed : seeds) {
-      std::uint64_t minhash = std::numeric_limits<std::uint64_t>::max();
-      for (InputIt it{beginIt}; it != endIt; ++it) {
-        minhash = std::min(minhash, hash(*it, seed));
+    using InputType = typename std::iterator_traits<InputIt>::value_type;
+    static_assert(std::is_integral_v<InputType> && !std::is_same_v<InputType, bool>,
+                  "The input elements must be integers");
+    using UnsignedInputType = std::make_unsigned_t<InputType>;
+
+    // visit the input only once, and for each element update the min values of
+    // all the hash functions
+    std::vector<std::uint64_t> minhashes(
+      seeds.size(), std::numeric_limits<std::uint64_t>::max());
+    for (InputIt it{beginIt}; it != endIt; ++it) {
+      const std::uint64_t x = static_cast<UnsignedInputType>(*it);
+      for (std::size_t i = 0; i < seeds.size(); ++i) {
+        minhashes[i] = std::min(minhashes[i], hash(x, seeds[i]));
       }
-      // only truncate the hash after selecting the min value, and keep the
-      // least significant bits (the most significant ones are biased towards
-      // zero by the selection of the min value)
+    }
+
+    // only truncate the hashes after selecting the min values, and keep the
+    // least significant bits (the most significant ones are biased towards
+    // zero by the selection of the min value)
+    SignatureType signature;
+    signature.reserve(minhashes.size());
+    for (const auto minhash : minhashes) {
       signature.push_back(static_cast<OutputType>(minhash));
     }
     return signature;
@@ -95,8 +114,9 @@ private:
   std::vector<std::uint64_t> seeds;
 };
 
-template <typename T>
-double TanimotoSimilarity(const T & sign1, const T & sign2)
+template <typename OutputType>
+double TanimotoSimilarity(const MinhashSignature<OutputType> & sign1,
+                          const MinhashSignature<OutputType> & sign2)
 {
   PRECONDITION(sign1.size() == sign2.size(), "The input signatures must have the same length");
   PRECONDITION(sign1.size(), "The input signatures can't be empty");

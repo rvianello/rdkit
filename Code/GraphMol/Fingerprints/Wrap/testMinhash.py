@@ -18,17 +18,17 @@ class TestCase(unittest.TestCase):
     siggen = rdMinhash.MinhashSignatureGenerator32(256)
     sig1, sig2 = (siggen(bfp) for bfp in (bfp1, bfp2))
     similarity = rdMinhash.TanimotoSimilarity(sig1, sig2)
-    self.assertAlmostEqual(similarity, 0.75)
+    self.assertAlmostEqual(similarity, 0.76171875)
 
     siggen = rdMinhash.MinhashSignatureGenerator16(256)
     sig1, sig2 = (siggen(bfp) for bfp in (bfp1, bfp2))
     similarity = rdMinhash.TanimotoSimilarity(sig1, sig2)
-    self.assertAlmostEqual(similarity, 0.75)
+    self.assertAlmostEqual(similarity, 0.76171875)
 
     siggen = rdMinhash.MinhashSignatureGenerator8(256)
     sig1, sig2 = (siggen(bfp) for bfp in (bfp1, bfp2))
     similarity = rdMinhash.TanimotoSimilarity(sig1, sig2)
-    self.assertAlmostEqual(similarity, 0.75)
+    self.assertAlmostEqual(similarity, 0.76171875)
 
   def testMinhashFromFingerprint(self):
     mol1 = Chem.MolFromSmiles('O=C(O)CC1CCC1')
@@ -72,7 +72,7 @@ class TestCase(unittest.TestCase):
     self.assertEqual(len(keys2), bands)
 
     matching = set(keys1) & set(keys2)
-    self.assertEqual(len(matching), 8)
+    self.assertEqual(len(matching), 10)
 
     # keyword arguments
     keys = rdMinhash.LocalitySensitiveHashKeys(bands=bands, rows=rows, s=sig1)

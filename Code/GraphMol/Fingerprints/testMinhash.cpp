@@ -19,8 +19,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <vector>
 
 using namespace RDKit;
@@ -62,15 +64,15 @@ void testMinhashSignatures()
 
     auto sim32 = signatureSimilarity<std::uint32_t>(*pFp1, *pFp2, 256);
     BOOST_LOG(rdErrorLog) << "    signature similarity (32):" << sim32 << std::endl;
-    TEST_ASSERT(std::fabs(sim32 - 0.8125) < 1e-6);
+    TEST_ASSERT(std::fabs(sim32 - 0.81640625) < 1e-6);
 
     auto sim16 = signatureSimilarity<std::uint16_t>(*pFp1, *pFp2, 256);
     BOOST_LOG(rdErrorLog) << "    signature similarity (16):" << sim16 << std::endl;
-    TEST_ASSERT(std::fabs(sim16 - 0.8125) < 1e-6);
+    TEST_ASSERT(std::fabs(sim16 - 0.81640625) < 1e-6);
 
     auto sim8 = signatureSimilarity<std::uint8_t>(*pFp1, *pFp2, 256);
     BOOST_LOG(rdErrorLog) << "    signature similarity ( 8):" << sim8 << std::endl;
-    TEST_ASSERT(std::fabs(sim8 - 0.8125) < 1e-6);
+    TEST_ASSERT(std::fabs(sim8 - 0.81640625) < 1e-6);
   }
 }
 
@@ -122,7 +124,7 @@ void testLocalitySensitiveHashKeys()
     }
 
     BOOST_LOG(rdErrorLog) << "Number of matching LSH keys:" << matching << std::endl;
-    TEST_ASSERT(matching == 8);
+    TEST_ASSERT(matching == 10);
   }
 }
 
@@ -221,6 +223,59 @@ void testSignatureProperties()
   checkSignatureProperties<std::uint8_t>();
 }
 
+void testInputTypes()
+{
+  BOOST_LOG(rdErrorLog) << "-------------------------------------" << std::endl;
+  BOOST_LOG(rdErrorLog) << "    Minhash input types Test" << std::endl;
+  {
+    Minhash::MinhashSignatureGenerator<std::uint32_t> signatureGenerator(64);
+
+    // the same 32-bit ids, stored using different integer types
+    const std::vector<std::uint32_t> ids{7, 0x7fffffff, 0x80000000, 0xfffffff0};
+    std::vector<std::int32_t> signedIds;
+    for (auto id : ids) {
+      signedIds.push_back(static_cast<std::int32_t>(id));
+    }
+    const std::vector<std::uint64_t> wideIds(ids.begin(), ids.end());
+
+    const auto signature = signatureGenerator(ids.begin(), ids.end());
+    TEST_ASSERT(signatureGenerator(signedIds.begin(), signedIds.end()) == signature);
+    TEST_ASSERT(signatureGenerator(wideIds.begin(), wideIds.end()) == signature);
+
+    // the most significant bits of 64-bit ids are not ignored
+    const std::vector<std::uint64_t> id1{7};
+    const std::vector<std::uint64_t> id2{7 + (std::uint64_t(1) << 32)};
+    TEST_ASSERT(signatureGenerator(id1.begin(), id1.end()) !=
+                signatureGenerator(id2.begin(), id2.end()));
+
+    // single-pass input iterators
+    std::istringstream stream("7 2147483647 2147483648 4294967280");
+    TEST_ASSERT(signatureGenerator(std::istream_iterator<std::uint32_t>(stream),
+                                   std::istream_iterator<std::uint32_t>()) == signature);
+  }
+}
+
+void testTanimotoSimilarityOverloads()
+{
+  BOOST_LOG(rdErrorLog) << "-------------------------------------" << std::endl;
+  BOOST_LOG(rdErrorLog) << "    TanimotoSimilarity overloads Test" << std::endl;
+  {
+    // the function for signatures must not hide or replace the one for bit vectors
+    using namespace RDKit::Minhash;
+
+    SparseBitVect fp1(64);
+    SparseBitVect fp2(64);
+    fp1.setBit(1);
+    fp1.setBit(2);
+    fp2.setBit(2);
+    TEST_ASSERT(std::fabs(TanimotoSimilarity(fp1, fp2) - 0.5) < 1e-6);
+
+    MinhashSignatureGenerator<std::uint32_t> signatureGenerator(64);
+    auto signature = signatureGenerator(fp1.getBitSet()->begin(), fp1.getBitSet()->end());
+    TEST_ASSERT(TanimotoSimilarity(signature, signature) == 1.0);
+  }
+}
+
 
 int main(int, char *[])
 {
@@ -230,6 +285,8 @@ int main(int, char *[])
   testLocalitySensitiveHashKeys();
   testEmptyInput();
   testSignatureProperties();
+  testInputTypes();
+  testTanimotoSimilarityOverloads();
   testLocalitySensitiveHashKeysPreconditions();
 
   return 0;
