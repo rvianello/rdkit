@@ -14,7 +14,11 @@
 #include <DataStructs/SparseBitVect.h>
 #include <DataStructs/ExplicitBitVect.h>
 
+#include <cstdint>
+#include <limits>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace python = boost::python;
 
@@ -90,11 +94,75 @@ namespace {
   }
 
   template <typename OutputType>
+  OutputType extractSignatureValue(const python::object & obj) {
+    // support any type that can be losslessly converted to a python int (e.g.
+    // the numpy integers). a TypeError is raised for the other types.
+    python::object index{python::handle<>(PyNumber_Index(obj.ptr()))};
+    const unsigned long long value = PyLong_AsUnsignedLongLong(index.ptr());
+    const bool failed = PyErr_Occurred() != nullptr;
+    if (failed && !PyErr_ExceptionMatches(PyExc_OverflowError)) {
+      python::throw_error_already_set();
+    }
+    if (failed || value > std::numeric_limits<OutputType>::max()) {
+      PyErr_Clear();
+      throw_value_error(
+        "The signature values must be in the [0, " +
+        std::to_string(std::numeric_limits<OutputType>::max()) + "] range");
+    }
+    return static_cast<OutputType>(value);
+  }
+
+  template <typename OutputType>
+  MinhashSignature<OutputType> * makeSignature(const python::object & values, int seed) {
+    std::vector<OutputType> v;
+    // raises a TypeError if values is not iterable
+    python::object iterator{python::handle<>(PyObject_GetIter(values.ptr()))};
+    python::stl_input_iterator<python::object> it(iterator);
+    python::stl_input_iterator<python::object> end;
+    for (; it != end; ++it) {
+      v.push_back(extractSignatureValue<OutputType>(*it));
+    }
+    if (v.empty()) {
+      throw_value_error("The signature values can't be empty");
+    }
+    return new MinhashSignature<OutputType>(std::move(v), seed);
+  }
+
+  // equal signatures must have the same hash
+  template <typename OutputType>
+  Py_hash_t signatureHash(const MinhashSignature<OutputType> & sig) {
+    std::uint64_t result = static_cast<std::uint32_t>(sig.getSeed());
+    for (const auto value : sig) {
+      result = hash(value, result);
+    }
+    return static_cast<Py_hash_t>(result);
+  }
+
+  template <typename OutputType>
+  struct SignaturePickleSuite : python::pickle_suite {
+    static python::tuple getinitargs(const MinhashSignature<OutputType> & sig) {
+      python::list values;
+      for (const auto value : sig) {
+        values.append(value);
+      }
+      return python::make_tuple(python::tuple(values), sig.getSeed());
+    }
+  };
+
+  template <typename OutputType>
   void wrapSignature(const std::string & nm) {
     python::class_<MinhashSignature<OutputType>>(
       nm.c_str(),
       (std::to_string(8*sizeof(OutputType)) + "-bits Minhash signature").c_str(),
       python::no_init)
+      .def("__init__", python::make_constructor(
+            makeSignature<OutputType>, python::default_call_policies(),
+            (python::arg("values"), python::arg("seed"))),
+            "Constructs a signature from its values and the seed of the generator that produced them")
+      .def(python::self == python::self)
+      .def(python::self != python::self)
+      .def("__hash__", signatureHash<OutputType>)
+      .def_pickle(SignaturePickleSuite<OutputType>())
       .def("__len__", &MinhashSignature<OutputType>::size)
       .def("__getitem__", signatureGetItem<OutputType>, python::arg("pos"))
       .def("GetSeed", &MinhashSignature<OutputType>::getSeed,

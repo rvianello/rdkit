@@ -1,4 +1,8 @@
+import copy
+import pickle
 import unittest
+
+import numpy as np
 
 from rdkit import Chem
 from rdkit import DataStructs
@@ -148,6 +152,56 @@ class TestCase(unittest.TestCase):
       siggen = gentype(size=16, seed=7)
       self.assertEqual(siggen.GetSize(), 16)
       self.assertEqual(siggen.GetSeed(), 7)
+
+  def testSignatureConstructionAndEquality(self):
+    bfp = DataStructs.ExplicitBitVect(2048)
+    bfp.SetBitsFromList([1, 2, 3])
+    for bits in (8, 16, 32):
+      sigtype = getattr(rdMinhash, f'MinhashSignature{bits}')
+      sig = getattr(rdMinhash, f'MinhashSignatureGenerator{bits}')(64, 7)(bfp)
+
+      for values in (list(sig), tuple(sig), iter(sig), np.array(list(sig), dtype=f'uint{bits}')):
+        restored = sigtype(values, 7)
+        self.assertEqual(list(restored), list(sig))
+        self.assertEqual(restored.GetSeed(), 7)
+        self.assertTrue(restored == sig)
+        self.assertFalse(restored != sig)
+        self.assertEqual(hash(restored), hash(sig))
+        self.assertEqual(rdMinhash.TanimotoSimilarity(restored, sig), 1.0)
+
+      # different seed, or different values
+      self.assertNotEqual(sigtype(values=list(sig), seed=8), sig)
+      self.assertNotEqual(sigtype(list(sig)[:-1], 7), sig)
+      # different types
+      self.assertFalse(sig == None)
+      self.assertFalse(sig == list(sig))
+
+      # the values must be in the supported range
+      maxval = 2**bits - 1
+      self.assertEqual(list(sigtype([0, maxval], 7)), [0, maxval])
+      for value in (-1, maxval + 1, 2**64):
+        with self.assertRaisesRegex(ValueError, 'range'):
+          sigtype([value], 7)
+      with self.assertRaisesRegex(ValueError, 'empty'):
+        sigtype([], 7)
+      for values in ([1.5], ['1'], [None], None):
+        with self.assertRaises(TypeError):
+          sigtype(values, 7)
+
+    # signatures of different width are different
+    self.assertNotEqual(rdMinhash.MinhashSignature8([1], 7), rdMinhash.MinhashSignature16([1], 7))
+
+  def testSignaturePickling(self):
+    bfp = DataStructs.ExplicitBitVect(2048)
+    bfp.SetBitsFromList([1, 2, 3])
+    for bits in (8, 16, 32):
+      sig = getattr(rdMinhash, f'MinhashSignatureGenerator{bits}')(64, -7)(bfp)
+      for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        restored = pickle.loads(pickle.dumps(sig, protocol))
+        self.assertIs(type(restored), type(sig))
+        self.assertEqual(restored, sig)
+        self.assertEqual(restored.GetSeed(), -7)
+      self.assertEqual(copy.deepcopy(sig), sig)
 
   def testNoneArguments(self):
     # Boost.Python.ArgumentError is a subclass of TypeError
