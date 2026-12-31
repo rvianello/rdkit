@@ -10,6 +10,33 @@
 
 /*! \file Minhash.h
 
+  \brief Generic Minhash signatures for fingerprints and sets of integer ids
+
+  A Minhash signature is a short, fixed-size summary of a set. The fraction of
+  matching elements in two signatures is an estimate of the Tanimoto (Jaccard)
+  similarity s of the original sets. For signatures of length n, the standard
+  error of the estimate is about sqrt(s*(1-s)/n), i.e. at most 0.03 for n=256.
+
+  Signatures can use 8, 16, 32 or 64 bits per element. Narrower signatures are
+  more compact, but distinct elements match by chance with a probability of
+  about 1/2^bits: this is only noticeable with 8 bits (about 0.004).
+
+  Use this module to estimate the Tanimoto similarity of existing fingerprints,
+  or of any set of integer feature ids. To compute the MHFP fingerprint of a
+  molecule, or to work with existing MHFP data, use
+  MHFPFingerprints::MHFPEncoder instead. Values produced by the two
+  implementations are not comparable, even when generated with the same seed and
+  length. Please also note that MHFPEncoder::Distance() estimates
+  1 - Tanimoto, while Minhash::TanimotoSimilarity() estimates Tanimoto.
+
+  Example:
+  \code
+    Minhash::MinhashSignatureGenerator<std::uint32_t> generator(256);
+    // fp1 and fp2 are SparseBitVect instances
+    auto sig1 = generator(fp1.getBitSet()->begin(), fp1.getBitSet()->end());
+    auto sig2 = generator(fp2.getBitSet()->begin(), fp2.getBitSet()->end());
+    double similarity = Minhash::TanimotoSimilarity(sig1, sig2);
+  \endcode
 */
 #include <RDGeneral/export.h>
 #ifndef RD_MINHASH_H_2023_06
@@ -31,12 +58,13 @@
 namespace RDKit {
 namespace Minhash {
 
-// Hash x with the function identified by the given seed.
-//
-// The seeded input is mixed using the finalizer of the SplitMix64 generator
-// (https://prng.di.unimi.it/splitmix64.c). For any given seed this is a
-// bijection of the 64-bit integers: distinct inputs never collide, and all the
-// output bits depend on all the input bits.
+//! Hashes x with the function identified by the given seed
+/*!
+  The seeded input is mixed using the finalizer of the SplitMix64 generator
+  (https://prng.di.unimi.it/splitmix64.c). For any given seed this is a
+  bijection of the 64-bit integers: distinct inputs never collide, and all the
+  output bits depend on all the input bits.
+*/
 inline std::uint64_t hash(std::uint64_t x, std::uint64_t seed) {
   x ^= seed;
   x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9;
@@ -44,12 +72,15 @@ inline std::uint64_t hash(std::uint64_t x, std::uint64_t seed) {
   return x ^ (x >> 31);
 }
 
-// An immutable sequence of minhash values, together with the seed of the
-// generator that produced it.
-//
-// Only signatures generated from the same seed can be compared. The seed must
-// be therefore preserved together with the values when a signature is stored,
-// and used to construct the signature again.
+//! An immutable sequence of minhash values, together with the seed of the
+//! generator that produced it
+/*!
+  Only signatures generated from the same seed can be compared. The seed must
+  therefore be preserved together with the values when a signature is stored,
+  and used to construct the signature again.
+
+  \tparam OutputType the unsigned integer type of the signature elements
+*/
 template <typename OutputType>
 class MinhashSignature {
   static_assert(std::is_unsigned_v<OutputType> && !std::is_same_v<OutputType, bool>,
@@ -58,22 +89,35 @@ public:
   using value_type = OutputType;
   using const_iterator = typename std::vector<OutputType>::const_iterator;
 
+  //! Constructs a signature from its values
+  /*!
+    \param values the elements of the signature
+    \param seed   the seed of the generator that produced the values
+  */
   MinhashSignature(std::vector<OutputType> values, int seed)
     : values{std::move(values)}, seed{seed} {}
 
+  //! \overload
+  /*!
+    The values are converted to OutputType: larger values are silently truncated.
+  */
   template <typename InputIt>
   MinhashSignature(InputIt beginIt, InputIt endIt, int seed)
     : values(beginIt, endIt), seed{seed} {}
 
+  //! returns the length of the signature
   std::size_t size() const { return values.size(); }
+  //! returns the element at the given position, without bounds checking
   OutputType operator[](std::size_t pos) const { return values[pos]; }
   const_iterator begin() const { return values.begin(); }
   const_iterator end() const { return values.end(); }
 
+  //! returns the elements of the signature
   const std::vector<OutputType> & getValues() const { return values; }
+  //! returns the seed of the generator that produced the signature
   int getSeed() const { return seed; }
 
-  // signatures are equal if they have the same values and the same seed
+  //! signatures are equal if they have the same values and the same seed
   bool operator==(const MinhashSignature & other) const {
     return seed == other.seed && values == other.values;
   }
@@ -86,11 +130,24 @@ private:
   int seed;
 };
 
+//! Generates Minhash signatures of a given length
+/*!
+  Generators constructed with the same seed use the same sequence of hash
+  functions, on all platforms: their signatures can be compared if they have the
+  same length, and a shorter signature is a prefix of the longer ones.
+
+  \tparam OutputType the unsigned integer type of the signature elements
+*/
 template <typename OutputType>
 class MinhashSignatureGenerator {
 public:
   using SignatureType = MinhashSignature<OutputType>;
 
+  //! Constructor
+  /*!
+    \param size     the length of the generated signatures (must be > 0)
+    \param rng_seed the seed used to generate the collection of hash functions
+  */
   MinhashSignatureGenerator(std::uint32_t size, int rng_seed=42)
     : seed{rng_seed} {
     PRECONDITION(size, "The signature size must be larger than zero");
@@ -112,18 +169,21 @@ public:
     }
   }
 
-  // the length of the generated signatures
+  //! returns the length of the generated signatures
   std::uint32_t getSize() const { return static_cast<std::uint32_t>(seeds.size()); }
-  // the seed used to generate the collection of hash functions
+  //! returns the seed used to generate the collection of hash functions
   int getSeed() const { return seed; }
 
-  // the input elements can be of any integer type. signed values are first
-  // converted to the unsigned type of the same size (e.g. the bit ids that
-  // SparseBitVect stores as int), so that they produce the same signature as
-  // the corresponding unsigned ids.
-  //
-  // the signature of an empty input has all its elements set to the max value
-  // of OutputType
+  //! Generates the signature of the set of ids in the [beginIt, endIt) range
+  /*!
+    The ids can be of any integer type. Signed values are first converted to the
+    unsigned type of the same size (e.g. the bit ids that SparseBitVect stores
+    as int), so that they produce the same signature as the corresponding
+    unsigned ids. The order of the ids, and any duplicates, are irrelevant.
+
+    The signature of an empty input has all its elements set to the max value of
+    OutputType. The estimated similarity of two empty inputs is therefore 1.
+  */
   template <typename InputIt>
   SignatureType operator()(InputIt beginIt, InputIt endIt) const
   {
@@ -159,6 +219,13 @@ private:
   std::vector<std::uint64_t> seeds;
 };
 
+//! Estimates the Tanimoto similarity of two sets from their signatures
+/*!
+  The signatures must have the same length, and must be generated from the same
+  seed.
+
+  \returns the fraction of matching elements
+*/
 template <typename OutputType>
 double TanimotoSimilarity(const MinhashSignature<OutputType> & sign1,
                           const MinhashSignature<OutputType> & sign2)
@@ -182,6 +249,30 @@ double TanimotoSimilarity(const MinhashSignature<OutputType> & sign1,
   return static_cast<double>(same)/sign1.size();
 }
 
+//! Computes locality-sensitive hash (LSH) keys from a signature
+/*!
+  The signature is split into bands of consecutive rows, and a key is computed
+  from each band. Two signatures are candidate neighbors if they have at least
+  one key in common. For sets with Tanimoto similarity s this happens with a
+  probability of about 1 - (1 - s^rows)^bands: using more rows makes the search
+  more selective, using more bands makes it more sensitive.
+
+  The band number is stored in the 8 most significant bits of the keys, so that
+  only the keys from corresponding bands can match. The other 24 bits are a hash
+  of the band: occasional false matches are possible, and the candidates should
+  be verified.
+
+  The keys don't include any information about the seed of the signature, or the
+  number of bands and rows. Only keys computed with the same parameters can be
+  compared, but this can't be verified: when the keys are stored, the parameters
+  should be preserved too.
+
+  \param bands     the number of bands, in the [1, 256] range
+  \param rows      the number of rows in each band (must be > 0)
+  \param signature the input signature, its length must equal bands*rows
+
+  \returns a vector with one key for each band
+*/
 template <typename T>
 std::vector<std::uint32_t> LocalitySensitiveHashKeys(int bands, int rows, const T & signature)
 {
