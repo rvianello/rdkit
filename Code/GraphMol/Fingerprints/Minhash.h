@@ -37,6 +37,12 @@
     auto sig2 = generator(fp2.getBitSet()->begin(), fp2.getBitSet()->end());
     double similarity = Minhash::TanimotoSimilarity(sig1, sig2);
   \endcode
+
+  References:
+  - A. Z. Broder, "On the resemblance and containment of documents", Proceedings
+    of Compression and Complexity of SEQUENCES 1997, 21-29 (Minhash signatures)
+  - P. Li and A. C. König, "b-Bit Minwise Hashing", Proceedings of WWW 2010,
+    671-680 (use of the b least significant bits of the min values)
 */
 #include <RDGeneral/export.h>
 #ifndef RD_MINHASH_H_2023_06
@@ -83,9 +89,11 @@ inline std::uint64_t hash(std::uint64_t x, std::uint64_t seed) {
 */
 template <typename OutputType>
 class MinhashSignature {
-  static_assert(std::is_unsigned_v<OutputType> && !std::is_same_v<OutputType, bool>,
+  static_assert(std::is_unsigned_v<OutputType> &&
+                    !std::is_same_v<OutputType, bool>,
                 "OutputType must be an unsigned integer type");
-public:
+
+ public:
   using value_type = OutputType;
   using const_iterator = typename std::vector<OutputType>::const_iterator;
 
@@ -95,39 +103,40 @@ public:
     \param seed   the seed of the generator that produced the values
   */
   MinhashSignature(std::vector<OutputType> values, int seed)
-    : values{std::move(values)}, seed{seed} {}
+      : d_values{std::move(values)}, d_seed{seed} {}
 
   //! \overload
   /*!
-    The values are converted to OutputType: larger values are silently truncated.
+    The values are converted to OutputType: larger values are silently
+    truncated.
   */
   template <typename InputIt>
   MinhashSignature(InputIt beginIt, InputIt endIt, int seed)
-    : values(beginIt, endIt), seed{seed} {}
+      : d_values(beginIt, endIt), d_seed{seed} {}
 
   //! returns the length of the signature
-  std::size_t size() const { return values.size(); }
+  std::size_t size() const { return d_values.size(); }
   //! returns the element at the given position, without bounds checking
-  OutputType operator[](std::size_t pos) const { return values[pos]; }
-  const_iterator begin() const { return values.begin(); }
-  const_iterator end() const { return values.end(); }
+  OutputType operator[](std::size_t pos) const { return d_values[pos]; }
+  const_iterator begin() const { return d_values.begin(); }
+  const_iterator end() const { return d_values.end(); }
 
   //! returns the elements of the signature
-  const std::vector<OutputType> & getValues() const { return values; }
+  const std::vector<OutputType> &getValues() const { return d_values; }
   //! returns the seed of the generator that produced the signature
-  int getSeed() const { return seed; }
+  int getSeed() const { return d_seed; }
 
   //! signatures are equal if they have the same values and the same seed
-  bool operator==(const MinhashSignature & other) const {
-    return seed == other.seed && values == other.values;
+  bool operator==(const MinhashSignature &other) const {
+    return d_seed == other.d_seed && d_values == other.d_values;
   }
-  bool operator!=(const MinhashSignature & other) const {
+  bool operator!=(const MinhashSignature &other) const {
     return !(*this == other);
   }
 
-private:
-  std::vector<OutputType> values;
-  int seed;
+ private:
+  std::vector<OutputType> d_values;
+  int d_seed;
 };
 
 //! Generates Minhash signatures of a given length
@@ -140,39 +149,40 @@ private:
 */
 template <typename OutputType>
 class MinhashSignatureGenerator {
-public:
+ public:
   using SignatureType = MinhashSignature<OutputType>;
 
   //! Constructor
   /*!
-    \param size     the length of the generated signatures (must be > 0)
-    \param rng_seed the seed used to generate the collection of hash functions
+    \param size the length of the generated signatures (must be > 0)
+    \param seed the seed used to generate the collection of hash functions
   */
-  MinhashSignatureGenerator(std::uint32_t size, int rng_seed=42)
-    : seed{rng_seed} {
+  MinhashSignatureGenerator(std::uint32_t size, int seed = 42) : d_seed{seed} {
     PRECONDITION(size, "The signature size must be larger than zero");
 
     // use the output of the random engine directly: unlike the standard
     // distributions, it's guaranteed to be the same on all platforms
-    std::mt19937_64 rng(rng_seed);
+    std::mt19937_64 rng(seed);
 
     // generate a collection of "size" unique seeds for the hash functions.
     // the seeds are kept in generation order, so that a shorter signature is
-    // always a prefix of the longer ones generated from the same rng_seed
+    // always a prefix of the longer ones generated from the same seed
     std::set<std::uint64_t> unique;
-    seeds.reserve(size);
-    while (seeds.size() < size) {
-      std::uint64_t hash_seed = rng();
-      if (unique.insert(hash_seed).second) {
-        seeds.push_back(hash_seed);
+    d_hashSeeds.reserve(size);
+    while (d_hashSeeds.size() < size) {
+      std::uint64_t hashSeed = rng();
+      if (unique.insert(hashSeed).second) {
+        d_hashSeeds.push_back(hashSeed);
       }
     }
   }
 
   //! returns the length of the generated signatures
-  std::uint32_t getSize() const { return static_cast<std::uint32_t>(seeds.size()); }
+  std::uint32_t getSize() const {
+    return static_cast<std::uint32_t>(d_hashSeeds.size());
+  }
   //! returns the seed used to generate the collection of hash functions
-  int getSeed() const { return seed; }
+  int getSeed() const { return d_seed; }
 
   //! Generates the signature of the set of ids in the [beginIt, endIt) range
   /*!
@@ -185,21 +195,21 @@ public:
     OutputType. The estimated similarity of two empty inputs is therefore 1.
   */
   template <typename InputIt>
-  SignatureType operator()(InputIt beginIt, InputIt endIt) const
-  {
+  SignatureType operator()(InputIt beginIt, InputIt endIt) const {
     using InputType = typename std::iterator_traits<InputIt>::value_type;
-    static_assert(std::is_integral_v<InputType> && !std::is_same_v<InputType, bool>,
-                  "The input elements must be integers");
+    static_assert(
+        std::is_integral_v<InputType> && !std::is_same_v<InputType, bool>,
+        "The input elements must be integers");
     using UnsignedInputType = std::make_unsigned_t<InputType>;
 
     // visit the input only once, and for each element update the min values of
     // all the hash functions
     std::vector<std::uint64_t> minhashes(
-      seeds.size(), std::numeric_limits<std::uint64_t>::max());
+        d_hashSeeds.size(), std::numeric_limits<std::uint64_t>::max());
     for (InputIt it{beginIt}; it != endIt; ++it) {
       const std::uint64_t x = static_cast<UnsignedInputType>(*it);
-      for (std::size_t i = 0; i < seeds.size(); ++i) {
-        minhashes[i] = std::min(minhashes[i], hash(x, seeds[i]));
+      for (std::size_t i = 0; i < d_hashSeeds.size(); ++i) {
+        minhashes[i] = std::min(minhashes[i], hash(x, d_hashSeeds[i]));
       }
     }
 
@@ -211,12 +221,12 @@ public:
     for (const auto minhash : minhashes) {
       values.push_back(static_cast<OutputType>(minhash));
     }
-    return SignatureType(std::move(values), seed);
+    return SignatureType(std::move(values), d_seed);
   }
 
-private:
-  int seed;
-  std::vector<std::uint64_t> seeds;
+ private:
+  int d_seed;
+  std::vector<std::uint64_t> d_hashSeeds;
 };
 
 //! Estimates the Tanimoto similarity of two sets from their signatures
@@ -227,26 +237,24 @@ private:
   \returns the fraction of matching elements
 */
 template <typename OutputType>
-double TanimotoSimilarity(const MinhashSignature<OutputType> & sign1,
-                          const MinhashSignature<OutputType> & sign2)
-{
-  PRECONDITION(sign1.getSeed() == sign2.getSeed(), "The input signatures must be generated from the same seed");
-  PRECONDITION(sign1.size() == sign2.size(), "The input signatures must have the same length");
+double TanimotoSimilarity(const MinhashSignature<OutputType> &sign1,
+                          const MinhashSignature<OutputType> &sign2) {
+  PRECONDITION(sign1.getSeed() == sign2.getSeed(),
+               "The input signatures must be generated from the same seed");
+  PRECONDITION(sign1.size() == sign2.size(),
+               "The input signatures must have the same length");
   PRECONDITION(sign1.size(), "The input signatures can't be empty");
 
   int same{};
 
   for (auto it1 = sign1.begin(), it2 = sign2.begin();
-       it1 != sign1.end() && it2 != sign2.end();
-       ++it1, ++it2
-      )
-  {
+       it1 != sign1.end() && it2 != sign2.end(); ++it1, ++it2) {
     if (*it1 == *it2) {
       same += 1;
     }
   }
 
-  return static_cast<double>(same)/sign1.size();
+  return static_cast<double>(same) / sign1.size();
 }
 
 //! Computes locality-sensitive hash (LSH) keys from a signature
@@ -274,13 +282,14 @@ double TanimotoSimilarity(const MinhashSignature<OutputType> & sign1,
   \returns a vector with one key for each band
 */
 template <typename T>
-std::vector<std::uint32_t> LocalitySensitiveHashKeys(int bands, int rows, const T & signature)
-{
+std::vector<std::uint32_t> LocalitySensitiveHashKeys(int bands, int rows,
+                                                     const T &signature) {
   // the band number is stored in the 8 most significant bits of the keys
-  PRECONDITION(bands > 0 && bands <= 256, "The number of bands must be in the [1, 256] range");
+  PRECONDITION(bands > 0 && bands <= 256,
+               "The number of bands must be in the [1, 256] range");
   PRECONDITION(rows > 0, "The number of rows must be > 0");
-  PRECONDITION(
-    signature.size() == static_cast<std::size_t>(bands)*rows, "The length of the input signature must equal bands*rows");
+  PRECONDITION(signature.size() == static_cast<std::size_t>(bands) * rows,
+               "The length of the input signature must equal bands*rows");
 
   std::vector<std::uint32_t> keys;
   keys.reserve(bands);
@@ -292,10 +301,10 @@ std::vector<std::uint32_t> LocalitySensitiveHashKeys(int bands, int rows, const 
    * from corresponding bands can match.
    */
   auto it = signature.begin();
-  for (int band=0; band < bands; ++band) {
+  for (int band = 0; band < bands; ++band) {
     // https://stackoverflow.com/questions/20511347/a-good-hash-function-for-a-vector/72073933#72073933
     uint32_t key = band * 53;
-    for (int row=0; row < rows; ++row) {
+    for (int row = 0; row < rows; ++row) {
       uint32_t x = *it++;
       x = ((x >> 16) ^ x) * 0x45d9f3b;
       x = ((x >> 16) ^ x) * 0x45d9f3b;
@@ -313,7 +322,7 @@ std::vector<std::uint32_t> LocalitySensitiveHashKeys(int bands, int rows, const 
   return keys;
 }
 
-} // namespace Minhash
-} // namespace RDKit
+}  // namespace Minhash
+}  // namespace RDKit
 
 #endif

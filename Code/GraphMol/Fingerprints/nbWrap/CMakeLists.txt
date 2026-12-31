@@ -9,5 +9,11 @@ rdkit_nanobind_extension(rdMHFPFingerprint
                          DEST Chem
                          LINK_LIBRARIES Fingerprints)
 
+rdkit_nanobind_extension(rdMinhash
+                         MinhashWrapper.cpp
+                         DEST Chem
+                         LINK_LIBRARIES Fingerprints)
+
 add_pytest(pyTestGenerator ${CMAKE_CURRENT_SOURCE_DIR}/../Wrap/testGenerators.py)
 add_pytest(pyTestMHFP ${CMAKE_CURRENT_SOURCE_DIR}/../Wrap/testMHFP.py)
+add_pytest(pyTestMinhash ${CMAKE_CURRENT_SOURCE_DIR}/../Wrap/testMinhash.py)

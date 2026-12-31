@@ -31,12 +31,11 @@ rdkit_test(testMHFPFingerprint testMHFPFingerprint.cpp LINK_LIBRARIES
 rdkit_test(testFingerprintGenerators testFingerprintGenerators.cpp LINK_LIBRARIES 
            Fingerprints FileParsers )
 
-rdkit_test(testMinhash testMinhash.cpp LINK_LIBRARIES
-           Fingerprints FileParsers )
-
 rdkit_catch_test(fpTestCatch catch_tests.cpp LINK_LIBRARIES Fingerprints FileParsers)
 
 rdkit_catch_test(fpGenTestCatch fpgen_catch_tests.cpp LINK_LIBRARIES Fingerprints FileParsers)
+
+rdkit_catch_test(minhashTestCatch minhash_catch_tests.cpp LINK_LIBRARIES Fingerprints SmilesParse)
 
 if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
 add_subdirectory(Wrap)
