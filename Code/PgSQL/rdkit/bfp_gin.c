@@ -32,74 +32,102 @@
 #include <postgres.h>
 
 #include <access/gin.h>
+#include <access/reloptions.h>
 #include <access/stratnum.h>
 #include <fmgr.h>
 
 #include "rdkit.h"
 #include "bitstring.h"
 #include "guc.h"
+#include "cache.h"
 
-static Datum *gin_bfp_extract(Bfp *bfp, int32 *nkeys) {
-  Datum *keys = NULL;
+static const int MIN_NKEYS = 1;
+static const int MAX_NKEYS = 256;
+static const int DEFAULT_NKEYS = 128;
 
-  int32 weight, siglen = BFP_SIGLEN(bfp);
-  uint8 *fp = (uint8 *)VARDATA(bfp);
+static const int MIN_NROWS = 1;
+static const int MAX_NROWS = 256;
+static const int DEFAULT_NROWS = 4;
 
-  *nkeys = weight = bitstringWeight(siglen, fp);
+static const int MIN_SEED = 0;
+static const int MAX_SEED = 2147483647;
+static const int DEFAULT_SEED = 0;
 
-  if (weight != 0) {
-    int32 i, j, keycount;
+static const int MIN_MIN_MATCHING_KEYS = 1;
+static const int MAX_MIN_MATCHING_KEYS = 256;
+static const int DEFAULT_MIN_MATCHING_KEYS = 1;
 
-    keys = palloc(sizeof(Datum) * weight);
 
-    for (keycount = 0, i = 0; i < siglen; ++i) {
-      uint8 byte = fp[i];
-      for (j = 0; j < 8; ++j) {
-        if (byte & 0x01) {
-          int32 key = 8 * i + j;
-          keys[keycount++] = Int32GetDatum(key);
-        }
-        byte >>= 1;
-      }
-    }
-  }
-  return keys;
+typedef struct GinBfpOptions
+{
+    int32 vl_len_; /* varlena header (do not touch directly!) */
+    int nkeys;  /* number of hash keys per entry (also the number of bands in the minhash signature) */
+    int nrows; /* number of rows in each minhash signature band */
+    int seed; /* initializer for the minhash signature generator */
+    int min_matching_keys; /* minimum number of matching hash keys */ 
+} GinBfpOptions;
+
+PGDLLEXPORT Datum gin_bfp_options(PG_FUNCTION_ARGS);
+PG_FUNCTION_INFO_V1(gin_bfp_options);
+Datum gin_bfp_options(PG_FUNCTION_ARGS)
+{
+  local_relopts *relopts = (local_relopts *) PG_GETARG_POINTER(0);
+
+  init_local_reloptions(relopts, sizeof(GinBfpOptions));
+  add_local_int_reloption(relopts, "nkeys", "number of hash keys per entry (also the number of bands in the minhash signature)",
+                          DEFAULT_NKEYS, MIN_NKEYS, MAX_NKEYS,
+                          offsetof(GinBfpOptions, nkeys));
+  add_local_int_reloption(relopts, "nrows", "number of rows in each minhash signature band",
+                          DEFAULT_NROWS, MIN_NROWS, MAX_NROWS,
+                          offsetof(GinBfpOptions, nrows));
+  add_local_int_reloption(relopts, "seed", "initializer for the minhash signature generator",
+                          DEFAULT_SEED, MIN_SEED, MAX_SEED,
+                          offsetof(GinBfpOptions, seed));
+  add_local_int_reloption(relopts, "min_matching_keys", "minimum number of matching hash keys",
+                          DEFAULT_MIN_MATCHING_KEYS, MIN_MIN_MATCHING_KEYS, MAX_MIN_MATCHING_KEYS,
+                          offsetof(GinBfpOptions, min_matching_keys));
+
+  PG_RETURN_VOID();
 }
 
-PGDLLEXPORT Datum gin_bfp_extract_value(PG_FUNCTION_ARGS);
-PG_FUNCTION_INFO_V1(gin_bfp_extract_value);
-Datum gin_bfp_extract_value(PG_FUNCTION_ARGS) {
-  Bfp *bfp = PG_GETARG_BFP_P(0);
+PGDLLEXPORT Datum gin_bfp_extract(PG_FUNCTION_ARGS);
+PG_FUNCTION_INFO_V1(gin_bfp_extract);
+Datum gin_bfp_extract(PG_FUNCTION_ARGS) {
+  CBfp bfp;
+
+  fcinfo->flinfo->fn_extra =
+      searchBfpCache(fcinfo->flinfo->fn_extra, fcinfo->flinfo->fn_mcxt,
+                     PG_GETARG_DATUM(0), NULL, &bfp, NULL);
   int32 *nkeys = (int32 *)PG_GETARG_POINTER(1);
 
-  PG_RETURN_POINTER(gin_bfp_extract(bfp, nkeys));
-}
+  int nkeys_opt = DEFAULT_NKEYS;
+  int nrows_opt = DEFAULT_NROWS;
+  int seed_opt = DEFAULT_SEED;
 
-PGDLLEXPORT Datum gin_bfp_extract_query(PG_FUNCTION_ARGS);
-PG_FUNCTION_INFO_V1(gin_bfp_extract_query);
-Datum gin_bfp_extract_query(PG_FUNCTION_ARGS) {
-  Bfp *bfp = PG_GETARG_BFP_P(0);
-  int32 *nkeys = (int32 *)PG_GETARG_POINTER(1);
-  /* StrategyNumber strategy = PG_GETARG_UINT16(2); */
-  /* bool **pmatch = (bool **) PG_GETARG_POINTER(3); */
-  /* Pointer **extra_data = (Pointer **) PG_GETARG_POINTER(4); */
-  /* bool **nullFlags = (bool **) PG_GETARG_POINTER(5); */
-  int32 *searchMode = (int32 *)PG_GETARG_POINTER(6);
-
-  Datum *keys = gin_bfp_extract(bfp, nkeys);
-
-  if (*nkeys == 0) {
-    *searchMode = GIN_SEARCH_MODE_ALL;
+  if (PG_HAS_OPCLASS_OPTIONS()) {
+    GinBfpOptions *options = (GinBfpOptions *) PG_GET_OPCLASS_OPTIONS();
+    nkeys_opt = options->nkeys;
+    nrows_opt = options->nrows;
+    seed_opt = options->seed;
   }
 
-  PG_RETURN_POINTER(keys);
+  *nkeys = nkeys_opt;
+
+  int *keys = calcBitmapTanimotoHashKeys(bfp, nkeys_opt, nrows_opt, seed_opt);
+  Datum *res = (Datum *)palloc(sizeof(Datum) * nkeys_opt);
+  for (int i = 0; i < nkeys_opt; ++i) {
+    res[i] = Int32GetDatum(keys[i]);
+  }
+  pfree(keys);
+
+  PG_RETURN_POINTER(res);
 }
 
 PGDLLEXPORT Datum gin_bfp_consistent(PG_FUNCTION_ARGS);
 PG_FUNCTION_INFO_V1(gin_bfp_consistent);
 Datum gin_bfp_consistent(PG_FUNCTION_ARGS) {
   bool *check = (bool *)PG_GETARG_POINTER(0);
-  StrategyNumber strategy = PG_GETARG_UINT16(1);
+  /* StrategyNumber strategy = PG_GETARG_UINT16(1); */
   /* Bfp *query = PG_GETARG_BFP_P(2); */
   int32 nkeys = PG_GETARG_INT32(3);
   /* Pointer *extra_data = (Pointer *) PG_GETARG_POINTER(4); */
@@ -107,33 +135,24 @@ Datum gin_bfp_consistent(PG_FUNCTION_ARGS) {
   /* Datum * queryKeys = PG_GETARG_POINTER(6); */
   /* bool *nullFlags = (bool *) PG_GETARG_POINTER(7); */
 
-  double threshold;
-  bool result;
+  int min_matching_keys_opt = DEFAULT_MIN_MATCHING_KEYS;
 
-  int32 i, nCommon = 0;
-  for (i = 0; i < nkeys; ++i) {
-    if (check[i] == true) {
-      ++nCommon;
-    }
+  if (PG_HAS_OPCLASS_OPTIONS()) {
+    GinBfpOptions *options = (GinBfpOptions *) PG_GET_OPCLASS_OPTIONS();
+    min_matching_keys_opt = options->min_matching_keys;
   }
 
-  switch (strategy) {
-    case RDKitTanimotoStrategy:
-      /*
-       * Nsame / (Na + Nb - Nsame)
-       */
-      threshold = getTanimotoLimit();
-      result = nCommon >= threshold * nkeys;
+  bool result = false;
+
+  int32 i, matching = 0;
+  for (i = 0; i < nkeys; ++i) {
+    if (check[i] == true) {
+      ++matching;
+    }
+    if (matching >= min_matching_keys_opt) {
+      result = true;
       break;
-    case RDKitDiceStrategy:
-      /*
-       * 2 * Nsame / (Na + Nb)
-       */
-      threshold = getDiceLimit();
-      result = 2.0 * nCommon >= threshold * (nCommon + nkeys);
-      break;
-    default:
-      elog(ERROR, "Unknown strategy: %d", strategy);
+    }
   }
 
   *recheck = result;
@@ -144,51 +163,32 @@ Datum gin_bfp_consistent(PG_FUNCTION_ARGS) {
 PGDLLEXPORT Datum gin_bfp_triconsistent(PG_FUNCTION_ARGS);
 PG_FUNCTION_INFO_V1(gin_bfp_triconsistent);
 Datum gin_bfp_triconsistent(PG_FUNCTION_ARGS) {
-  /*
-
-   */
   GinTernaryValue *check = (GinTernaryValue *)PG_GETARG_POINTER(0);
-  StrategyNumber strategy = PG_GETARG_UINT16(1);
+  /* StrategyNumber strategy = PG_GETARG_UINT16(1); */
   /* Bfp *query = PG_GETARG_BFP_P(2); */
   int32 nkeys = PG_GETARG_INT32(3);
   /* Pointer *extra_data = (Pointer *) PG_GETARG_POINTER(4); */
   /* Datum * queryKeys = PG_GETARG_POINTER(5); */
   /* bool *nullFlags = (bool *) PG_GETARG_POINTER(6); */
 
-  double threshold;
-  GinTernaryValue result = GIN_MAYBE;
+  int min_matching_keys_opt = DEFAULT_MIN_MATCHING_KEYS;
 
-  int32 i, nCommon = 0, nCommonMaybe = 0;
-  for (i = 0; i < nkeys; ++i) {
-    if (check[i] == GIN_TRUE) {
-      ++nCommon;
-      ++nCommonMaybe;
-    } else if (check[i] == GIN_MAYBE) {
-      ++nCommonMaybe;
-    }
+  if (PG_HAS_OPCLASS_OPTIONS()) {
+    GinBfpOptions *options = (GinBfpOptions *) PG_GET_OPCLASS_OPTIONS();
+    min_matching_keys_opt = options->min_matching_keys;
   }
 
-  switch (strategy) {
-    case RDKitTanimotoStrategy:
-      /*
-       * Nsame / (Na + Nb - Nsame)
-       */
-      threshold = getTanimotoLimit();
-      if (nCommonMaybe < threshold * nkeys) {
-        result = GIN_FALSE;
-      }
+  GinTernaryValue result = GIN_FALSE;
+
+  int32 i, matchingMaybe = 0;
+  for (i = 0; i < nkeys; ++i) {
+    if (check[i] == GIN_TRUE || check[i] == GIN_MAYBE) {
+      ++matchingMaybe;
+    }
+    if (matchingMaybe >= min_matching_keys_opt) {
+      result = GIN_MAYBE;
       break;
-    case RDKitDiceStrategy:
-      /*
-       * 2 * Nsame / (Na + Nb)
-       */
-      threshold = getDiceLimit();
-      if (2.0 * nCommonMaybe < threshold * (nCommonMaybe + nkeys)) {
-        result = GIN_FALSE;
-      }
-      break;
-    default:
-      elog(ERROR, "Unknown strategy: %d", strategy);
+    }
   }
 
   PG_RETURN_GIN_TERNARY_VALUE(result);

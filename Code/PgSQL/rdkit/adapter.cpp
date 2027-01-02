@@ -46,6 +46,8 @@
 #endif
 #endif
 
+#include <bit>
+
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
 #include <GraphMol/RDKitBase.h>
@@ -63,6 +65,7 @@
 #include <GraphMol/Fingerprints/AtomPairs.h>
 #include <GraphMol/Fingerprints/MorganFingerprints.h>
 #include <GraphMol/Fingerprints/MACCS.h>
+#include <GraphMol/Fingerprints/Minhash.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
 #include <GraphMol/Descriptors/MolDescriptors.h>
 #include <GraphMol/ChemTransforms/ChemTransforms.h>
@@ -993,6 +996,37 @@ double calcBitmapTverskySml(CBfp a, CBfp b, float ca, float cb) {
   const auto *afp = (const unsigned char *)abv->c_str();
   const auto *bfp = (const unsigned char *)bbv->c_str();
   return CalcBitmapTversky(afp, bfp, abv->size(), ca, cb);
+}
+
+extern "C" int * calcBitmapTanimotoHashKeys(CBfp a, int nkeys, int rows, int seed) {
+
+  int *res = (int *)palloc(sizeof(int) * nkeys);
+
+  try {
+    auto *abv = (std::string *)a;
+
+    std::vector<std::uint32_t> onBits;
+    for (std::size_t i = 0; i < abv->size(); ++i) {
+      unsigned char byte = (*abv)[i];
+      for (int j = 0; j < 8; ++j) {
+        if (byte & (1 << j)) {
+          onBits.push_back(static_cast<std::uint32_t>(i * 8 + j));
+        }
+      }
+    }
+
+    Minhash::MinhashSignatureGenerator<std::uint32_t> generator(nkeys*rows, seed);
+    const auto keys = Minhash::LocalitySensitiveHashKeys(nkeys, rows, generator(onBits.begin(), onBits.end()));
+    
+    for (int i = 0; i < nkeys; ++i) {
+      res[i] = std::bit_cast<int>(keys[i]);
+    }
+  }
+  catch (...) {
+    elog(ERROR, "calcBitmapTanimotoHashKeys: Unknown exception");
+  }
+  
+  return res;
 }
 
 /*******************************************

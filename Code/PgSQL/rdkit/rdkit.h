@@ -234,6 +234,7 @@ int CBfpSize(CBfp a);
 double calcBitmapTanimotoSml(CBfp a, CBfp b);
 double calcBitmapDiceSml(CBfp a, CBfp b);
 double calcBitmapTverskySml(CBfp a, CBfp b, float ca, float cb);
+int * calcBitmapTanimotoHashKeys(CBfp a, int nkeys, int rows, int seed);
 
 /* SparseIntVect<std::int32_t> */
 typedef void *CSfp;
